@@ -209,8 +209,8 @@ export default function TopBar({ user, collapsed, onToggle }: TopBarProps) {
             <rect y="12.5" width="16" height="1.5" rx="0.75" fill="currentColor" />
           </svg>
         </button>
-        <span className="flex items-baseline gap-1.5 whitespace-nowrap">
-          <span className="text-[22px] font-black tracking-tight text-[#D60051] leading-none">ATEC</span>
+        <span className="flex items-center gap-1 whitespace-nowrap">
+          <img src="/atec_wordmark.png" alt="ATEC" className="h-[30px] w-auto" />
           <span className="hidden sm:inline text-[16px] font-bold tracking-tight text-[#111111] leading-none">에이텍모빌리티</span>
         </span>
         <span className="hidden md:inline-block h-4 w-px bg-[#D9D9D9] mx-2" />
