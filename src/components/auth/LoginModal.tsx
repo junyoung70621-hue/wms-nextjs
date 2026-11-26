@@ -205,8 +205,8 @@ export default function LoginModal({
           >
             <X size={18} strokeWidth={2} />
           </button>
-          <div className="flex items-baseline justify-center gap-2 pt-2">
-            <span className="text-[28px] font-black tracking-tight text-[#D60051] leading-none">ATEC</span>
+          <div className="flex items-center justify-center gap-1 pt-2">
+            <img src="/atec_wordmark.png" alt="ATEC" className="h-[38px] w-auto" />
             <span className="text-[21px] font-bold tracking-tight text-[#111111] leading-none">에이텍모빌리티</span>
           </div>
           <p className="text-[12px] text-[#5A666F] mt-2">자재관리 시스템</p>
