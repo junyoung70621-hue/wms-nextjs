@@ -436,6 +436,86 @@ function UploadModal({
   )
 }
 
+// 단말기 요청 — 본인 센터 고정, 기종 × 단말기 종류 표에서 필요한 칸을 눌러 선택(수량은 자재센터가 결정)
+const REQ_DEVICES = DEVICE_ORDER.filter(d => d !== '미분류')
+const REQ_SUBS = SUB_ORDER.filter(s => s !== '알 수 없음')
+function RequestModal({ center, onClose }: { center: string; onClose: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [sel, setSel] = useState<string[]>([]) // 'B820|승하차'
+  const [note, setNote] = useState('')
+  const toggle = (k: string) => setSel(p => p.includes(k) ? p.filter(x => x !== k) : [...p, k])
+  async function send() {
+    const items: Record<string, string[]> = {}
+    for (const k of sel) { const [d, s] = k.split('|'); (items[d] ??= []).push(s) }
+    setBusy(true); setMsg('')
+    try {
+      const r = await fetch('/api/terminal/request', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items, note }),
+      })
+      const d = await r.json()
+      if (r.ok) { setMsg(`${sel.length}건 요청을 Teams 채팅방으로 전송했습니다.`); setSel([]); setNote('') }
+      else setMsg(d.error || '전송 실패')
+    } catch { setMsg('전송 실패') }
+    setBusy(false)
+  }
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-4 overflow-y-auto" onClick={onClose}>
+      <div className="bg-white rounded-lg w-[480px] max-w-full my-8" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#E3E1DE]">
+          <div className="text-[13px] font-bold text-[#111111]">단말기 요청</div>
+          <button type="button" onClick={onClose} className="p-1 rounded text-[#5A666F] hover:bg-[#F1F1F0]">
+            <X size={16} strokeWidth={2} />
+          </button>
+        </div>
+        <div className="p-4 space-y-3">
+          <div className="text-[12px] text-[#5A666F]">요청센터 <span className="ml-1 font-bold text-[#111111]">{center}</span></div>
+          <div className="text-[12px] text-[#5A666F]">필요한 기종·단말기 종류 칸을 눌러 선택하세요</div>
+          <div className="overflow-x-auto rounded border border-[#E3E1DE]">
+            <table className="w-full text-[12px] border-collapse">
+              <thead>
+                <tr className="bg-[#F6F6F7] text-[#5A666F]">
+                  <th className="px-2 py-1.5 text-left font-semibold border-b border-[#E3E1DE]">기종</th>
+                  {REQ_SUBS.map(s => <th key={s} className="px-1 py-1.5 font-semibold border-b border-[#E3E1DE] whitespace-nowrap">{s}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {REQ_DEVICES.map(d => (
+                  <tr key={d} className="border-b border-[#F1F1F0] last:border-0">
+                    <td className="px-2 py-1 font-semibold text-[#111111] whitespace-nowrap">{d}</td>
+                    {REQ_SUBS.map(s => {
+                      const k = `${d}|${s}`, on = sel.includes(k)
+                      return (
+                        <td key={s} className="p-1 text-center">
+                          <button type="button" disabled={busy} onClick={() => toggle(k)} aria-pressed={on}
+                            aria-label={`${d} ${s}`}
+                            className={`w-full h-8 rounded border transition-colors ${on
+                              ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-bold'
+                              : 'border-[#E3E1DE] text-transparent hover:border-[#D60051]'}`}>
+                            ✓
+                          </button>
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <Input value={note} onChange={e => setNote(e.target.value)} disabled={busy}
+            placeholder="메모 (선택) — 예: 긴급, 고장 교체용" className="h-9 text-[12px]" />
+          <Button type="button" disabled={busy || !sel.length} onClick={send}
+            className="w-full h-9 text-[12px] gap-1 bg-[#D60051] hover:bg-[#A3003D] text-white">
+            <Send size={13} strokeWidth={1.9} /> {sel.length ? `${sel.length}건 Teams로 요청 보내기` : 'Teams로 요청 보내기'}
+          </Button>
+          {(busy || msg) && <div className="text-[11px] text-[#2F3941]">{busy ? '전송 중…' : msg}</div>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // 관리(편집/삭제) 패널
 // ══════════════════════════════════════════════════════════════════════════════
@@ -877,6 +957,7 @@ function TodayTab({ perms }: { perms: Perms }) {
   const [loading, setLoading] = useState(true)
   const [modalDir, setModalDir] = useState<'in' | 'out' | null>(null)
   const [manageDir, setManageDir] = useState<'in' | 'out' | null>(null)
+  const [requestOpen, setRequestOpen] = useState(false)
   const [teamsBusy, setTeamsBusy] = useState(false)
   const [teamsMsg, setTeamsMsg] = useState('')
   const [teamsPick, setTeamsPick] = useState(false) // 방향 선택 중
@@ -971,6 +1052,12 @@ function TodayTab({ perms }: { perms: Perms }) {
               <CenterCrossTable pivot={inCenterPivot} date={date} title="📥 센터별 입고 현황" showTotals
                 action={
                   <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                    {perms.canUpIn && (
+                      <Button type="button" variant="outline" className="h-7 text-[11px] gap-1"
+                        onClick={() => setRequestOpen(true)} title="본인 센터로 단말기 요청 (Teams 발송)">
+                        <Send size={12} strokeWidth={1.9} /> 단말기 요청
+                      </Button>
+                    )}
                     {(perms.isAdmin || perms.isJjae) && (
                       <Button type="button" variant="outline" className="h-7 text-[11px] gap-1"
                         onClick={() => setModalDir('in')} title="입고 데이터 추가 업로드">
@@ -1007,6 +1094,7 @@ function TodayTab({ perms }: { perms: Perms }) {
             <UploadModal direction={modalDir} perms={perms}
               onClose={() => setModalDir(null)} onSaved={load} />
           )}
+          {requestOpen && <RequestModal center={perms.center} onClose={() => setRequestOpen(false)} />}
           {manageDir && (
             <ManageModal direction={manageDir} rows={manageDir === 'out' ? out : inn}
               perms={perms} onClose={() => setManageDir(null)} onChanged={load} />
