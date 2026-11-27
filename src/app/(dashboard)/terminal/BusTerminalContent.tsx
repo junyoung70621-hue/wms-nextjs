@@ -17,7 +17,7 @@ import { CENTERS } from '@/constants/centers'
 import {
   classifyTerminal, normalizeTrcnId, findTrcnIndex,
   buildPivot, buildCenterPivot, countByCenter,
-  DEVICE_ORDER, SUB_ORDER,
+  DEVICE_ORDER, SUB_ORDER, requestableDevices,
   type TerminalMovement, type DevicePivot, type CenterPivot,
 } from '@/lib/terminal'
 import { downloadHandover } from '@/lib/handoverExcel'
@@ -437,11 +437,12 @@ function UploadModal({
 }
 
 // 단말기 요청 — 본인 센터 고정, 기종 × 단말기 종류 표에서 필요한 칸을 눌러 선택(수량은 자재센터가 결정)
-const REQ_DEVICES = DEVICE_ORDER.filter(d => d !== '미분류')
 const REQ_SUBS = SUB_ORDER.filter(s => s !== '알 수 없음')
 function RequestModal({ center, onClose }: { center: string; onClose: () => void }) {
+  const REQ_DEVICES = requestableDevices(center)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [done, setDone] = useState(0) // 발송 완료 건수 → 확인 팝업
   const [sel, setSel] = useState<string[]>([]) // 'B820|승하차'
   const [note, setNote] = useState('')
   const toggle = (k: string) => setSel(p => p.includes(k) ? p.filter(x => x !== k) : [...p, k])
@@ -455,7 +456,7 @@ function RequestModal({ center, onClose }: { center: string; onClose: () => void
         body: JSON.stringify({ items, note }),
       })
       const d = await r.json()
-      if (r.ok) { setMsg(`${sel.length}건 요청을 Teams 채팅방으로 전송했습니다.`); setSel([]); setNote('') }
+      if (r.ok) { setDone(sel.length); setSel([]); setNote('') }
       else setMsg(d.error || '전송 실패')
     } catch { setMsg('전송 실패') }
     setBusy(false)
@@ -512,6 +513,16 @@ function RequestModal({ center, onClose }: { center: string; onClose: () => void
           {(busy || msg) && <div className="text-[11px] text-[#2F3941]">{busy ? '전송 중…' : msg}</div>}
         </div>
       </div>
+      {done > 0 && (
+        <div className="fixed inset-0 bg-black/40 z-[60] flex items-center justify-center p-4" onClick={e => e.stopPropagation()}>
+          <div role="alertdialog" aria-modal="true" aria-labelledby="req-done-title" className="bg-white rounded-lg w-[320px] max-w-full p-5 text-center">
+            <div id="req-done-title" className="text-[14px] font-bold text-[#111111]">Teams 발송 완료</div>
+            <div className="mt-2 text-[12px] text-[#5A666F]">{done}건 요청을 자재센터 채팅방으로 보냈습니다.</div>
+            <Button type="button" autoFocus onClick={onClose}
+              className="mt-4 w-full h-9 text-[12px] bg-[#D60051] hover:bg-[#A3003D] text-white">확인</Button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

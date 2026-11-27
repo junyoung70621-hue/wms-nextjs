@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
-import { DEVICE_ORDER, SUB_ORDER } from '@/lib/terminal'
+import { SUB_ORDER, requestableDevices } from '@/lib/terminal'
+import { sendTeamsCard } from '@/lib/teams'
 
 const text = (t: string, o: Record<string, unknown> = {}) => ({ type: 'TextBlock', text: t, wrap: true, ...o })
 
@@ -54,45 +55,30 @@ function buildCard(o: { origin: string; center: string; groups: [string, string[
   }
 }
 
-// 버스단말기 요청 — 본인 센터 기준으로 기종·단말기 종류를 골라 단말기 Teams 채팅방(TEAMS_WEBHOOK_URL)에 카드 발송
+// 버스단말기 요청 — 본인 센터 기준으로 기종·단말기 종류를 골라 자재센터 요청 채팅방(TEAMS_REQUEST_WEBHOOK_URL)에 카드 발송
 export async function POST(request: Request) {
   const session = await getSession()
   if (!session.user || session.user.role === 'guest')
     return NextResponse.json({ error: '로그인 필요' }, { status: 401 })
 
-  const webhookUrl = process.env.TEAMS_WEBHOOK_URL
-  if (!webhookUrl)
-    return NextResponse.json({ error: 'TEAMS_WEBHOOK_URL이 설정되지 않았습니다.' }, { status: 400 })
-
+  const u = session.user
+  const center = u.assigned_center ?? u.center
   const body = await request.json()
   const items: Record<string, unknown> = body.items && typeof body.items === 'object' ? body.items : {}
-  // 허용 목록 기준으로 정렬·필터 (기종 DEVICE_ORDER 순, 종류 SUB_ORDER 순)
-  const groups: [string, string[]][] = DEVICE_ORDER
-    .filter(d => d !== '미분류' && Array.isArray(items[d]))
+  // 허용 목록 기준으로 정렬·필터 (기종 DEVICE_ORDER 순, 종류 SUB_ORDER 순, 센터별 요청 불가 기종 제외)
+  const groups: [string, string[]][] = requestableDevices(center)
+    .filter(d => Array.isArray(items[d]))
     .map(d => [d, SUB_ORDER.filter(s => s !== '알 수 없음' && (items[d] as unknown[]).includes(s))] as [string, string[]])
     .filter(([, s]) => s.length)
   if (!groups.length)
     return NextResponse.json({ error: '기종·단말기 종류를 선택하세요.' }, { status: 400 })
   const note = String(body.note ?? '').trim().slice(0, 200)
 
-  const u = session.user
-  const center = u.assigned_center ?? u.center
   const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
   // 로고는 요청이 들어온 도메인 기준 (localhost에서는 Teams가 로고를 못 불러옴)
   const card = buildCard({ origin: new URL(request.url).origin, center, groups, note, name: u.name, now })
 
-  try {
-    const res = await fetch(webhookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ card }),
-    })
-    if (!res.ok) {
-      const t = await res.text().catch(() => '')
-      return NextResponse.json({ error: `Teams 전송 실패 (${res.status}) ${t}`.trim() }, { status: 502 })
-    }
-  } catch (e) {
-    return NextResponse.json({ error: `Teams 전송 실패: ${(e as Error).message}` }, { status: 502 })
-  }
+  if (!(await sendTeamsCard(card)))
+    return NextResponse.json({ error: 'Teams 전송 실패 (TEAMS_REQUEST_WEBHOOK_URL 확인)' }, { status: 502 })
   return NextResponse.json({ ok: true })
 }

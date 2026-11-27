@@ -81,6 +81,12 @@ export function classifyTerminal(raw: unknown): { device: string; sub: string } 
 export const DEVICE_ORDER = ['B820', 'B800', 'B700', 'B710', 'B620', '한강버스', '미분류']
 export const SUB_ORDER = ['표출기', '통합단말기', '승하차', '운전자', '모뎀', '알 수 없음']
 
+// 단말기 요청에서 고를 수 있는 기종 — 강남·강동·강북·강서센터는 B820 요청 불가
+const NO_B820_CENTERS = ['강남센터', '강동센터', '강북센터', '강서센터']
+export function requestableDevices(center: string): string[] {
+  return DEVICE_ORDER.filter(d => d !== '미분류' && !(d === 'B820' && NO_B820_CENTERS.includes(center)))
+}
+
 const DEVICE_SHORT: Record<string, string> = {
   B820: 'B820', B800: 'B800', B700: 'B700', B710: 'B710', B620: 'B620', 한강버스: '한강버스', 미분류: '기타',
 }
