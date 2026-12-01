@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     { text: String(it['requested_qty'] ?? ''), bold: true },
   ])
   await sendTeamsCard(buildRequestCard({
-    title: '📦 자재 요청 접수',
+    title: '자재 요청 접수',
     subtitle: `${who} · 품목 ${items.length}건`,
     facts: [['요청자', who], ...(notes?.trim() ? [['요청메모', String(notes).trim()] as [string, string]] : [])],
     tableHeaders: ['No', '자재명', 'ERP코드', '현재재고', '요청수량'],

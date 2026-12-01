@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { SUB_ORDER, requestableDevices } from '@/lib/terminal'
-import { sendTeamsCard } from '@/lib/teams'
+import { sendTeamsCard, ATEC_LOGO_URL } from '@/lib/teams'
 
 const text = (t: string, o: Record<string, unknown> = {}) => ({ type: 'TextBlock', text: t, wrap: true, ...o })
 
@@ -18,14 +18,14 @@ function cell(t: string, o: Record<string, unknown> = {}) {
 }
 
 // 단말기 요청 카드 — 로고 / 제목 / 센터·건수 강조 블록 / 기종별 종류 표 / 메모 / 요청자·시각
-function buildCard(o: { origin: string; center: string; groups: [string, string[]][]; note: string; name: string; now: string }) {
+function buildCard(o: { center: string; groups: [string, string[]][]; note: string; name: string; now: string }) {
   const count = o.groups.reduce((n, [, s]) => n + s.length, 0)
   return {
     type: 'AdaptiveCard',
     version: '1.5',
     $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
     body: [
-      { type: 'Image', url: `${o.origin}/atec_wordmark.png`, altText: 'ATEC', height: '22px' },
+      { type: 'Image', url: ATEC_LOGO_URL, altText: 'ATEC', height: '22px' },
       text('버스단말기 요청', { size: 'ExtraLarge', weight: 'Bolder', spacing: 'Small' }),
       text(`${o.center}에서 단말기 ${count}건을 요청했습니다.`, { size: 'Medium', isSubtle: true, spacing: 'None' }),
       {
@@ -76,7 +76,7 @@ export async function POST(request: Request) {
 
   const now = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ')
   // 로고는 요청이 들어온 도메인 기준 (localhost에서는 Teams가 로고를 못 불러옴)
-  const card = buildCard({ origin: new URL(request.url).origin, center, groups, note, name: u.name, now })
+  const card = buildCard({ center, groups, note, name: u.name, now })
 
   if (!(await sendTeamsCard(card)))
     return NextResponse.json({ error: 'Teams 전송 실패 (TEAMS_REQUEST_WEBHOOK_URL 확인)' }, { status: 502 })

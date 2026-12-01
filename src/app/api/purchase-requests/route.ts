@@ -78,15 +78,16 @@ export async function POST(request: Request) {
     return [i + 1, String(it['품명'] ?? ''), { text: String(it['수량'] ?? ''), bold: true }, link ? `[링크 ↗](${link})` : '-']
   })
   const attachNote = files.length
-    ? `📎 첨부파일 (${files.length})\n\n` + files.map(f => `- [${f.name}](${f.url})`).join('\n\n')
+    ? files.map(f => `- [${f.name}](${f.url})`).join('\n')
     : undefined
   await sendTeamsCard(buildRequestCard({
-    title: '🛒 구매 요청 접수',
+    title: '구매 요청 접수',
     subtitle: `${who} · 품목 ${items.length}건`,
     facts: [['요청자', who], ['구매사유', reason.trim()], ['원가반영', cost_note.trim()]],
     tableHeaders: ['No', '품명', '수량', '링크'],
     tableRows: itemRows,
     note: attachNote,
+    noteLabel: `첨부파일 (${files.length})`,
   }))
 
   return NextResponse.json({ ok: true })

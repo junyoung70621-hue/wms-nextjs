@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
 import {
-  TERMINAL_TABLE, buildCenterPivot, TEAMS_NOTIFY_CENTERS,
+  TERMINAL_TABLE, buildCenterPivot, TEAMS_NOTIFY_CENTERS, TEAMS_ROUTES,
   type CenterPivot,
 } from '@/lib/terminal'
+import { atecCard, atecHeader, atecNote, atecFooter, plainText } from '@/lib/teams'
 
 function isJjaeOrAdmin(user: { role: string; center: string; assigned_center: string | null }) {
   const center = user.assigned_center ?? user.center
@@ -16,66 +17,48 @@ function dateLabel(iso: string): string {
   return `${parseInt(m, 10)}월 ${parseInt(d, 10)}일`
 }
 
-// 센터별 출고 현황 Adaptive Card (wms_v2 _build_teams_card 포팅)
-function buildTeamsCard(pivot: CenterPivot, date: string, uploadedCount: number, route: string | null, viaIncheon: boolean): unknown {
-  const cell = (
-    text: string | number,
-    opts: { bold?: boolean; align?: string; color?: string; style?: string } = {},
-  ) => {
-    const tb: Record<string, unknown> = {
-      type: 'TextBlock',
-      text: text === '' || text == null ? ' ' : String(text),
-      size: 'Small',
-      horizontalAlignment: opts.align ?? 'Center',
-      wrap: true,
-    }
-    if (opts.bold) tb.weight = 'Bolder'
-    if (opts.color) tb.color = opts.color
-    const c: Record<string, unknown> = { type: 'TableCell', items: [tb] }
-    if (opts.style) c.style = opts.style
-    return c
-  }
+const text = (t: string, o: Record<string, unknown> = {}) => ({ type: 'TextBlock', text: t === '' ? ' ' : t, wrap: true, ...o })
 
-  const headerCells = [cell('종류', { bold: true, align: 'Left', color: 'Accent', style: 'accent' })]
-  for (const c of pivot.centers) headerCells.push(cell(c, { bold: true, color: 'Accent', style: 'accent' }))
-
-  const dataRows = pivot.rows.map(r => ({
-    type: 'TableRow',
-    cells: [
-      cell(r.rowKey, { bold: true, align: 'Left', color: 'Accent' }),
-      ...r.cells.map(v => cell(v > 0 ? v : '')),
-    ],
-  }))
-
-  const colDefs = [{ width: 2 }, ...pivot.centers.map(() => ({ width: 1 }))]
-
+// 라벨(작게) + 값(크게) 세로 블록
+function stat(label: string, value: string, color = 'Default') {
   return {
-    type: 'AdaptiveCard',
-    version: '1.5',
-    $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
-    body: [
-      { type: 'TextBlock', text: route ? `📤 센터별 출고 현황 · ${route} 방향${viaIncheon ? ' (인천센터 경유)' : ''}` : '📤 센터별 출고 현황', size: 'Large', weight: 'Bolder', color: 'Accent' },
-      {
-        type: 'TextBlock',
-        text: `${dateLabel(date)}  ·  ✅ ${uploadedCount}개 센터 업로드 완료${route ? `  ·  🧭 방향: ${route}` : ''}${viaIncheon ? '  ·  🚚 인천센터 경유' : ''}`,
-        size: 'Small', color: 'Good', spacing: 'Small',
-      },
-      ...(viaIncheon ? [{
-        type: 'TextBlock', text: '⚠️ 인천센터를 경유하여 배송됩니다.',
-        size: 'Small', weight: 'Bolder', color: 'Warning', spacing: 'Small',
-      }] : []),
-      {
-        type: 'Table',
-        firstRowAsHeaders: true,
-        showGridLines: true,
-        gridStyle: 'accent',
-        horizontalCellContentAlignment: 'Center',
-        columns: colDefs,
-        rows: [{ type: 'TableRow', cells: headerCells }, ...dataRows],
-        spacing: 'Medium',
-      },
-    ],
+    type: 'Column', width: 'stretch',
+    items: [text(label, { size: 'Small', isSubtle: true }), text(value, { size: 'ExtraLarge', weight: 'Bolder', color, spacing: 'None' })],
   }
+}
+
+function cell(t: string | number, o: Record<string, unknown> = {}) {
+  return { type: 'TableCell', items: [text(String(t), { size: 'Small', horizontalAlignment: 'Center', ...o })] }
+}
+
+// 센터별 출고 현황 카드 — ATEC 테마 (로고 / 제목 / 방향·총출고 강조 블록 / 경유·코멘트 / 표 / 발송자·시각)
+function buildTeamsCard(o: {
+  pivot: CenterPivot; date: string; uploadedCount: number
+  route: string | null; viaIncheon: boolean; comment: string; sender: string
+}): unknown {
+  const { pivot } = o
+  const total = pivot.rows.reduce((n, r) => n + r.total, 0)
+  return atecCard([
+    ...atecHeader('센터별 출고 현황', `${dateLabel(o.date)} 출고분 · ${TEAMS_NOTIFY_CENTERS.length}개 센터 중 ${o.uploadedCount}개 업로드 완료`),
+    {
+      type: 'Container', style: 'emphasis', bleed: true, spacing: 'Medium',
+      items: [{ type: 'ColumnSet', columns: [stat('배송 방향', o.route ?? '-', 'Attention'), stat('총 출고', `${total}대`)] }],
+    },
+    ...(o.viaIncheon ? [atecNote('경유', '인천센터를 경유하여 배송됩니다.')] : []),
+    ...(o.comment ? [atecNote('코멘트', plainText(o.comment))] : []),
+    {
+      type: 'Table', spacing: 'Medium', showGridLines: true, firstRowAsHeaders: true,
+      columns: [{ width: 2 }, ...pivot.centers.map(() => ({ width: 1 }))],
+      rows: [
+        { type: 'TableRow', style: 'emphasis', cells: [cell('종류', { weight: 'Bolder', horizontalAlignment: 'Left' }), ...pivot.centers.map(c => cell(c, { weight: 'Bolder' }))] },
+        ...pivot.rows.map(r => ({
+          type: 'TableRow',
+          cells: [cell(r.rowKey, { weight: 'Bolder', color: 'Attention', horizontalAlignment: 'Left' }), ...r.cells.map(v => cell(v > 0 ? v : '', v > 0 ? { weight: 'Bolder' } : {}))],
+        })),
+      ],
+    },
+    atecFooter(`발송자  ${o.sender}`),
+  ])
 }
 
 export async function POST(request: Request) {
@@ -92,7 +75,9 @@ export async function POST(request: Request) {
   const date: string = body.date
   const route: string | null = String(body.route ?? '').trim() || null
   const viaIncheon = body.via_incheon === true
+  const comment = String(body.comment ?? '').trim().slice(0, 500)
   if (!date) return NextResponse.json({ error: '날짜 누락' }, { status: 400 })
+  if (route && !TEAMS_ROUTES.includes(route)) return NextResponse.json({ error: '잘못된 배송 방향' }, { status: 400 })
 
   const { data, error } = await supabase
     .from(TERMINAL_TABLE)
@@ -110,7 +95,9 @@ export async function POST(request: Request) {
   const uploadedCenters = new Set(rows.map(r => r.to_center))
   const uploadedCount = TEAMS_NOTIFY_CENTERS.filter(c => uploadedCenters.has(c)).length
 
-  const card = buildTeamsCard(pivot, date, uploadedCount, route, viaIncheon)
+  const card = buildTeamsCard({
+    pivot, date, uploadedCount, route, viaIncheon, comment, sender: session.user.name,
+  })
 
   try {
     const res = await fetch(webhookUrl, {

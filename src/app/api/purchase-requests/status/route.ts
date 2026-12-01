@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
-import { sendTeamsCard, buildRequestCard, type TeamsCell, type TeamsColor } from '@/lib/teams'
+import { sendTeamsCard, buildRequestCard, plainText, type TeamsCell, type TeamsColor } from '@/lib/teams'
 import { sendMail, emailLayout, infoTable, noteBanner, MAIL_COLOR, type Cell } from '@/lib/email'
 import { firePush, sendPushToUsers } from '@/lib/push'
 
@@ -68,13 +68,14 @@ export async function PATCH(request: Request) {
           const itemRows: TeamsCell[][] = items.map((it, i) =>
             [i + 1, String(it['품명'] ?? ''), { text: String(it['수량'] ?? ''), bold: true }])
           await sendTeamsCard(buildRequestCard({
-            title: `🛒 구매 요청 ${st.label}`,
+            title: `구매 요청 ${st.label}`,
             color: st.color,
             subtitle: who,
             facts: [['요청자', who], ['처리결과', st.label], ['처리자', session.user.name], ['구매사유', req.reason ?? '-']],
             tableHeaders: ['No', '품명', '수량'],
             tableRows: itemRows,
-            note: replyMessage ? `💬 ${replyMessage}` : undefined,
+            note: replyMessage ? plainText(String(replyMessage)) : undefined,
+            noteLabel: '답변',
           }))
         } else {
           const { data: reqUser } = await supabase
@@ -117,7 +118,7 @@ export async function PATCH(request: Request) {
 
       if (req) {
         await sendTeamsCard(buildRequestCard({
-          title: '🛒 구매 요청 취소',
+          title: '구매 요청 취소',
           color: 'Default',
           subtitle: `${req.requester_name} (${req.requester_center})`,
           facts: [['요청자', `${req.requester_name} (${req.requester_center})`], ['구매사유', req.reason ?? '-']],

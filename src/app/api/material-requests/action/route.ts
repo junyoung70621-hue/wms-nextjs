@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
-import { sendTeamsCard, buildRequestCard, type TeamsCell, type TeamsColor } from '@/lib/teams'
+import { sendTeamsCard, buildRequestCard, plainText, type TeamsCell, type TeamsColor } from '@/lib/teams'
 import { sendMail, emailLayout, infoTable, noteBanner, MAIL_COLOR, type Cell } from '@/lib/email'
 import { firePush, sendPushToUsers } from '@/lib/push'
 import { adjustStock } from '@/lib/stock'
@@ -196,13 +196,14 @@ export async function POST(request: Request) {
             return row
           })
           await sendTeamsCard(buildRequestCard({
-            title: `📦 자재 요청 ${st.label}`,
+            title: `자재 요청 ${st.label}`,
             color: st.color,
             subtitle: who,
             facts: [['요청자', who], ['처리결과', st.label], ['처리자', session.user.name]],
             tableHeaders: itemHead,
             tableRows: itemRows,
-            note: replyMessage ? `💬 ${replyMessage}` : undefined,
+            note: replyMessage ? plainText(String(replyMessage)) : undefined,
+            noteLabel: '답변',
           }))
         } else {
           const { data: reqUser } = await supabase

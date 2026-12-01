@@ -119,6 +119,8 @@ export const XLSX_ROW_ORDER: [string, string][] = [
 
 // 출고 시 Teams 알림 대상 버스 센터
 export const TEAMS_NOTIFY_CENTERS = BUS_CENTERS
+// 출고 현황 Teams 발송 시 선택하는 배송 방향 (클라이언트 버튼·서버 검증 공용)
+export const TEAMS_ROUTES = ['강동센터', '강서센터']
 
 // ── 피벗: 단말기종류 × 유형 ────────────────────────────────────────────────────
 export interface DevicePivot {

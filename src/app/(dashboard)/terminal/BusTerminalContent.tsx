@@ -17,7 +17,7 @@ import { CENTERS } from '@/constants/centers'
 import {
   classifyTerminal, normalizeTrcnId, findTrcnIndex,
   buildPivot, buildCenterPivot, countByCenter,
-  DEVICE_ORDER, SUB_ORDER, requestableDevices,
+  DEVICE_ORDER, SUB_ORDER, requestableDevices, TEAMS_ROUTES,
   type TerminalMovement, type DevicePivot, type CenterPivot,
 } from '@/lib/terminal'
 import { downloadHandover } from '@/lib/handoverExcel'
@@ -755,8 +755,74 @@ function exportMonthly(out: TerminalMovement[], inn: TerminalMovement[], daily: 
 // 메인
 // ══════════════════════════════════════════════════════════════════════════════
 
-// Teams 발송 시 선택하는 배송 방향
-const TEAMS_ROUTES = ['강동센터', '강서센터']
+
+// 출고 현황 Teams 발송 모달 — 방향·인천경유·코멘트 입력 후 발송
+function TeamsSendModal({ date, onClose, onSent }: { date: string; onClose: () => void; onSent: (msg: string) => void }) {
+  const [route, setRoute] = useState<string | null>(null)
+  const [via, setVia] = useState(false)
+  const [comment, setComment] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !busy) onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, onClose])
+  async function send() {
+    if (!route) return
+    setBusy(true); setMsg('')
+    try {
+      const r = await fetch('/api/terminal/teams', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date, route, via_incheon: via, comment }),
+      })
+      const d = await r.json()
+      if (r.ok) { onSent(`Teams 채팅방으로 출고 현황을 전송했습니다. (방향: ${route}${via ? ' · 인천센터 경유' : ''})`); onClose(); return }
+      setMsg(d.error || '전송 실패')
+    } catch { setMsg('전송 실패') }
+    setBusy(false)
+  }
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-4 overflow-y-auto" onClick={busy ? undefined : onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="teams-send-title" className="bg-white rounded-lg w-[420px] max-w-full my-8" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between px-4 py-3 border-b border-[#E3E1DE]">
+          <div id="teams-send-title" className="text-[13px] font-bold text-[#111111]">출고 현황 Teams 발송</div>
+          <button type="button" onClick={onClose} disabled={busy} aria-label="닫기" className="p-1 rounded text-[#5A666F] hover:bg-[#F1F1F0]">
+            <X size={16} strokeWidth={2} />
+          </button>
+        </div>
+        <div className="p-4 space-y-3">
+          <div className="text-[12px] text-[#5A666F]">출고일 <span className="ml-1 font-bold text-[#111111]">{date}</span></div>
+          <div className="space-y-1.5">
+            <div className="text-[12px] text-[#5A666F]">배송 방향</div>
+            <div className="grid grid-cols-2 gap-2">
+              {TEAMS_ROUTES.map((rt, i) => (
+                <button key={rt} type="button" autoFocus={i === 0} disabled={busy} onClick={() => setRoute(rt)} aria-pressed={route === rt}
+                  className={`h-9 rounded border text-[12px] transition-colors ${route === rt
+                    ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-bold'
+                    : 'border-[#E3E1DE] text-[#2F3941] hover:border-[#D60051]'}`}>
+                  {rt}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 text-[12px]">
+            <Checkbox checked={via} onCheckedChange={v => setVia(!!v)} id="teams-via-incheon" disabled={busy} />
+            <label htmlFor="teams-via-incheon" className="text-[#2F3941] cursor-pointer">인천센터 경유</label>
+          </div>
+          <textarea value={comment} onChange={e => setComment(e.target.value)} disabled={busy} rows={3} maxLength={500}
+            placeholder="코멘트 (선택) — 카드에 함께 표시됩니다"
+            className="w-full rounded border border-[#E3E1DE] px-2.5 py-2 text-[12px] resize-y focus:outline-none focus:border-[#D60051]" />
+          <Button type="button" disabled={busy || !route} onClick={send}
+            className="w-full h-9 text-[12px] gap-1 bg-[#D60051] hover:bg-[#A3003D] text-white">
+            <Send size={13} strokeWidth={1.9} /> {busy ? '전송 중…' : route ? `${route} 방향으로 발송` : '방향을 선택하세요'}
+          </Button>
+          {msg && <div className="text-[11px] text-[#D60051]">{msg}</div>}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 interface Perms {
   userId: string
@@ -969,10 +1035,8 @@ function TodayTab({ perms }: { perms: Perms }) {
   const [modalDir, setModalDir] = useState<'in' | 'out' | null>(null)
   const [manageDir, setManageDir] = useState<'in' | 'out' | null>(null)
   const [requestOpen, setRequestOpen] = useState(false)
-  const [teamsBusy, setTeamsBusy] = useState(false)
   const [teamsMsg, setTeamsMsg] = useState('')
-  const [teamsPick, setTeamsPick] = useState(false) // 방향 선택 중
-  const [viaIncheon, setViaIncheon] = useState(false) // 인천센터 경유
+  const [teamsOpen, setTeamsOpen] = useState(false) // 출고 현황 Teams 발송 모달
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -984,20 +1048,6 @@ function TodayTab({ perms }: { perms: Perms }) {
   }, [date])
 
   useEffect(() => { load() }, [load])
-
-  // 출고 현황을 Teams 그룹채팅으로 전송 (배송 방향 선택 후)
-  async function sendTeams(route: string) {
-    setTeamsPick(false); setTeamsBusy(true); setTeamsMsg('')
-    try {
-      const r = await fetch('/api/terminal/teams', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date, route, via_incheon: viaIncheon }),
-      })
-      const d = await r.json()
-      setTeamsMsg(r.ok ? `📨 Teams 채팅방으로 출고 현황을 전송했습니다. (방향: ${route}${viaIncheon ? ' · 인천센터 경유' : ''})` : (d.error || '전송 실패'))
-    } catch { setTeamsMsg('전송 실패') }
-    setTeamsBusy(false)
-  }
 
   const outCenterPivot = useMemo(() => buildCenterPivot(out, 'out'), [out])
   const inCenterPivot = useMemo(() => buildCenterPivot(inn, 'in'), [inn])
@@ -1031,26 +1081,11 @@ function TodayTab({ perms }: { perms: Perms }) {
                       disabled={!out.length} onClick={() => setManageDir('out')} title="출고 업로드 수정/삭제">
                       <Pencil size={12} strokeWidth={1.9} /> 수정
                     </Button>
-                    {teamsPick ? (
-                      <span className="flex items-center gap-1 text-[11px]">
-                        <span className="flex items-center gap-1 mr-1">
-                          <Checkbox checked={viaIncheon} onCheckedChange={v => setViaIncheon(!!v)} id="teams-via-incheon" />
-                          <label htmlFor="teams-via-incheon" className="text-[#2F3941] cursor-pointer">인천센터 경유</label>
-                        </span>
-                        <span className="text-[#5A666F]">방향:</span>
-                        {TEAMS_ROUTES.map(rt => (
-                          <Button key={rt} type="button" className="h-7 text-[11px] bg-[#D60051] hover:bg-[#A3003D] text-white"
-                            onClick={() => sendTeams(rt)}>{rt}</Button>
-                        ))}
-                        <Button type="button" variant="outline" className="h-7 text-[11px]" onClick={() => setTeamsPick(false)}>취소</Button>
-                      </span>
-                    ) : (
-                      <Button type="button" variant="outline" className="h-7 text-[11px] gap-1"
-                        disabled={teamsBusy || !out.length} onClick={() => setTeamsPick(true)}
-                        title="방향 선택 후 Teams 채팅방으로 출고 현황 전송">
-                        <Send size={12} strokeWidth={1.9} /> {teamsBusy ? '전송 중…' : 'Teams'}
-                      </Button>
-                    )}
+                    <Button type="button" variant="outline" className="h-7 text-[11px] gap-1"
+                      disabled={!out.length} onClick={() => { setTeamsMsg(''); setTeamsOpen(true) }}
+                      title="방향·코멘트 입력 후 Teams 채팅방으로 출고 현황 전송">
+                      <Send size={12} strokeWidth={1.9} /> Teams
+                    </Button>
                     <GuestCallout side="left" label="출고 추가·수정 / 현장센터 팀즈 발송" />
                   </div>
                 ) : undefined}
@@ -1106,6 +1141,7 @@ function TodayTab({ perms }: { perms: Perms }) {
               onClose={() => setModalDir(null)} onSaved={load} />
           )}
           {requestOpen && <RequestModal center={perms.center} onClose={() => setRequestOpen(false)} />}
+          {teamsOpen && <TeamsSendModal date={date} onClose={() => setTeamsOpen(false)} onSent={setTeamsMsg} />}
           {manageDir && (
             <ManageModal direction={manageDir} rows={manageDir === 'out' ? out : inn}
               perms={perms} onClose={() => setManageDir(null)} onChanged={load} />
