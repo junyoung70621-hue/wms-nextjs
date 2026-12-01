@@ -34,7 +34,7 @@ function cell(t: string | number, o: Record<string, unknown> = {}) {
 // 센터별 출고 현황 카드 — ATEC 테마 (로고 / 제목 / 방향·총출고 강조 블록 / 경유·코멘트 / 표 / 발송자·시각)
 function buildTeamsCard(o: {
   pivot: CenterPivot; date: string; uploadedCount: number
-  route: string | null; viaIncheon: boolean; comment: string; sender: string
+  route: string | null; viaIncheon: boolean; departAt: string | null; comment: string; sender: string
 }): unknown {
   const { pivot } = o
   const total = pivot.rows.reduce((n, r) => n + r.total, 0)
@@ -42,7 +42,11 @@ function buildTeamsCard(o: {
     ...atecHeader('센터별 출고 현황', `${dateLabel(o.date)} 출고분 · ${TEAMS_NOTIFY_CENTERS.length}개 센터 중 ${o.uploadedCount}개 업로드 완료`),
     {
       type: 'Container', style: 'emphasis', bleed: true, spacing: 'Medium',
-      items: [{ type: 'ColumnSet', columns: [stat('배송 방향', o.route ?? '-', 'Attention'), stat('총 출고', `${total}대`)] }],
+      items: [{ type: 'ColumnSet', columns: [
+        stat('배송 방향', o.route ?? '-', 'Attention'),
+        ...(o.departAt ? [stat('출발 시간', o.departAt)] : []),
+        stat('총 출고', `${total}대`),
+      ] }],
     },
     ...(o.viaIncheon ? [atecNote('경유', '인천센터를 경유하여 배송됩니다.')] : []),
     ...(o.comment ? [atecNote('코멘트', plainText(o.comment))] : []),
@@ -75,6 +79,8 @@ export async function POST(request: Request) {
   const date: string = body.date
   const route: string | null = String(body.route ?? '').trim() || null
   const viaIncheon = body.via_incheon === true
+  const departAt = String(body.depart_at ?? '').trim() || null
+  if (departAt && !/^([01]\d|2[0-3]):[0-5]\d$/.test(departAt)) return NextResponse.json({ error: '잘못된 출발시간' }, { status: 400 })
   const comment = String(body.comment ?? '').trim().slice(0, 500)
   if (!date) return NextResponse.json({ error: '날짜 누락' }, { status: 400 })
   if (route && !TEAMS_ROUTES.includes(route)) return NextResponse.json({ error: '잘못된 배송 방향' }, { status: 400 })
@@ -96,7 +102,7 @@ export async function POST(request: Request) {
   const uploadedCount = TEAMS_NOTIFY_CENTERS.filter(c => uploadedCenters.has(c)).length
 
   const card = buildTeamsCard({
-    pivot, date, uploadedCount, route, viaIncheon, comment, sender: session.user.name,
+    pivot, date, uploadedCount, route, viaIncheon, departAt, comment, sender: session.user.name,
   })
 
   try {

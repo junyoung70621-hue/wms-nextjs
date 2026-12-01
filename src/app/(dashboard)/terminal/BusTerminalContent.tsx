@@ -760,6 +760,7 @@ function exportMonthly(out: TerminalMovement[], inn: TerminalMovement[], daily: 
 function TeamsSendModal({ date, onClose, onSent }: { date: string; onClose: () => void; onSent: (msg: string) => void }) {
   const [route, setRoute] = useState<string | null>(null)
   const [via, setVia] = useState(false)
+  const [departAt, setDepartAt] = useState('') // 물류 출발시간 HH:MM (선택)
   const [comment, setComment] = useState('')
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
@@ -774,10 +775,10 @@ function TeamsSendModal({ date, onClose, onSent }: { date: string; onClose: () =
     try {
       const r = await fetch('/api/terminal/teams', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date, route, via_incheon: via, comment }),
+        body: JSON.stringify({ date, route, via_incheon: via, depart_at: departAt, comment }),
       })
       const d = await r.json()
-      if (r.ok) { onSent(`Teams 채팅방으로 출고 현황을 전송했습니다. (방향: ${route}${via ? ' · 인천센터 경유' : ''})`); onClose(); return }
+      if (r.ok) { onSent(`Teams 채팅방으로 출고 현황을 전송했습니다. (방향: ${route}${departAt ? ` · ${departAt} 출발` : ''}${via ? ' · 인천센터 경유' : ''})`); onClose(); return }
       setMsg(d.error || '전송 실패')
     } catch { setMsg('전송 실패') }
     setBusy(false)
@@ -806,9 +807,16 @@ function TeamsSendModal({ date, onClose, onSent }: { date: string; onClose: () =
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-1.5 text-[12px]">
-            <Checkbox checked={via} onCheckedChange={v => setVia(!!v)} id="teams-via-incheon" disabled={busy} />
-            <label htmlFor="teams-via-incheon" className="text-[#2F3941] cursor-pointer">인천센터 경유</label>
+          <div className="flex items-center justify-between gap-3 text-[12px]">
+            <label className="flex items-center gap-2 text-[#5A666F]">
+              물류 출발시간
+              <input type="time" value={departAt} onChange={e => setDepartAt(e.target.value)} disabled={busy}
+                className="h-8 rounded border border-[#E3E1DE] px-2 text-[12px] text-[#111111] focus:outline-none focus:border-[#D60051]" />
+            </label>
+            <span className="flex items-center gap-1.5">
+              <Checkbox checked={via} onCheckedChange={v => setVia(!!v)} id="teams-via-incheon" disabled={busy} />
+              <label htmlFor="teams-via-incheon" className="text-[#2F3941] cursor-pointer">인천센터 경유</label>
+            </span>
           </div>
           <textarea value={comment} onChange={e => setComment(e.target.value)} disabled={busy} rows={3} maxLength={500}
             placeholder="코멘트 (선택) — 카드에 함께 표시됩니다"
