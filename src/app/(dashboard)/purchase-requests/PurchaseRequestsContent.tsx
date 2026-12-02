@@ -345,63 +345,6 @@ function MyCard({
   )
 }
 
-// ── 네이버 쇼핑 검색 모달 ─────────────────────────────────────────────────────
-type NaverItem = { title: string; link: string; image: string; lprice: string; mallName: string }
-function NaverSearchModal({ onSelect, onClose }: { onSelect: (title: string, link: string) => void; onClose: () => void }) {
-  const [q, setQ] = useState('')
-  const [results, setResults] = useState<NaverItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [msg, setMsg] = useState('')
-
-  const search = async (e?: React.FormEvent) => {
-    e?.preventDefault()
-    if (!q.trim()) return
-    setLoading(true); setMsg('')
-    try {
-      const res = await fetch(`/api/naver-search?query=${encodeURIComponent(q.trim())}`)
-      const d = await res.json()
-      if (!res.ok) { setMsg(d.error || '검색 실패'); setResults([]); return }
-      setResults(d.items ?? [])
-      if (!(d.items?.length)) setMsg('검색 결과가 없습니다.')
-    } catch { setMsg('검색 실패') } finally { setLoading(false) }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b">
-          <span className="text-[14px] font-bold text-[#111111]">🔍 네이버 쇼핑 검색</span>
-          <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-xl leading-none">×</button>
-        </div>
-        <form onSubmit={search} className="p-3 flex gap-2 border-b">
-          <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="상품명 검색 (예: 전동드릴)"
-            className="flex-1 border rounded px-3 py-1.5 text-[13px] focus:outline-none focus:border-[#03C75A]" />
-          <Button type="submit" disabled={loading} className="bg-[#03C75A] hover:bg-[#02b350] text-white text-[12px] h-9 px-4">
-            {loading ? '검색…' : '검색'}
-          </Button>
-        </form>
-        <div className="overflow-y-auto flex-1 p-2 min-h-[120px]">
-          {msg && <p className="text-[12px] text-[#8A949C] text-center py-6">{msg}</p>}
-          {results.map((r, i) => (
-            <button key={i} type="button" onClick={() => { onSelect(r.title, r.link); onClose() }}
-              className="w-full flex items-center gap-3 p-2 hover:bg-[#F1F1F0] rounded text-left">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {r.image && <img src={r.image} alt="" className="w-12 h-12 object-cover rounded border border-[#E3E1DE] flex-shrink-0" />}
-              <div className="min-w-0 flex-1">
-                <div className="text-[12px] text-[#111111] line-clamp-2">{r.title}</div>
-                <div className="text-[11px] text-[#5A666F] mt-0.5">
-                  {r.lprice ? `${Number(r.lprice).toLocaleString()}원` : ''}{r.mallName ? ` · ${r.mallName}` : ''}
-                </div>
-              </div>
-            </button>
-          ))}
-        </div>
-        <div className="px-4 py-2 border-t text-[10px] text-[#8A949C]">상품을 누르면 품명·링크가 자동 입력됩니다.</div>
-      </div>
-    </div>
-  )
-}
-
 // ── 새 요청 작성 폼 ──────────────────────────────────────────────────────────
 function NewRequestForm({ user, onSubmitted }: { user: SessionUser; onSubmitted: () => void }) {
   const [items, setItems]       = useState<PurchaseItem[]>([{ 품명: '', 수량: 1, 링크: '' }])
@@ -413,7 +356,6 @@ function NewRequestForm({ user, onSubmitted }: { user: SessionUser; onSubmitted:
   const [submitting, setSubmitting] = useState(false)
   const [error, setError]       = useState('')
   const [success, setSuccess]   = useState(false)
-  const [searchRow, setSearchRow] = useState<number | null>(null)
   const lastSubmitRef = useRef<number>(0)
 
   const addRow = () => setItems(prev => [...prev, { 품명: '', 수량: 1, 링크: '' }])
@@ -542,8 +484,12 @@ function NewRequestForm({ user, onSubmitted }: { user: SessionUser; onSubmitted:
                       <input value={it.품명} onChange={e => updateItem(i, '품명', e.target.value)}
                         placeholder="품명 입력"
                         className="flex-1 min-w-0 border-0 bg-transparent text-[12px] focus:outline-none focus:bg-blue-50 rounded px-1 py-0.5" />
-                      <button type="button" onClick={() => setSearchRow(i)} title="네이버 검색으로 자동입력"
-                        className="flex-shrink-0 text-[13px] px-1 rounded hover:bg-[#e8f7ee]">🔍</button>
+                      {/* 네이버 쇼핑 검색 API는 2026-07-31 종료 → 새 탭 검색 후 링크 직접 붙여넣기 */}
+                      {it.품명.trim() && (
+                        <a href={`https://search.naver.com/search.naver?query=${encodeURIComponent(it.품명.trim())}`}
+                          target="_blank" rel="noopener noreferrer" title="네이버에서 검색 (새 탭)"
+                          className="flex-shrink-0 text-[11px] font-semibold text-[#03C75A] px-1 rounded hover:bg-[#e8f7ee]">N검색</a>
+                      )}
                     </div>
                   </td>
                   <td className="px-2 py-1">
@@ -626,16 +572,6 @@ function NewRequestForm({ user, onSubmitted }: { user: SessionUser; onSubmitted:
         className="bg-[#D60051] hover:bg-[#A3003D] text-white w-full">
         {submitting ? '제출 중...' : uploading ? '파일 업로드 중...' : '📨 요청 제출'}
       </Button>
-
-      {searchRow !== null && (
-        <NaverSearchModal
-          onSelect={(title, link) => {
-            updateItem(searchRow, '품명', title)
-            updateItem(searchRow, '링크', link)
-          }}
-          onClose={() => setSearchRow(null)}
-        />
-      )}
     </div>
   )
 }
