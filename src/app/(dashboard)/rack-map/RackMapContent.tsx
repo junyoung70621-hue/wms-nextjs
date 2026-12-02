@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue,
@@ -300,96 +300,161 @@ function terminalsForBox(boxItems: Item[], terminals: BoxTerminal[]): BoxTermina
 
 type BoxGroup = { boxNo: string | null; items: Item[] }
 
-// 약도에서 렉 클릭 → 해당 rack_no 의 선반·박스 상세 (선반 reveal 애니메이션 + 박스번호)
+// 약도에서 렉 클릭 → 렉 앞에 선 사람 시선의 정면도 (선반 1단이 맨 아래, 단당 박스 4칸)
 type RackFocus = { shelf: string; boxNo: string | null; itemName: string }
+
+// 박스번호는 1단 1~4, 2단 5~8 … 순서 (1번 = 맨 아래 왼쪽). 왼→오 순서는 번호 오름차순.
+const SLOTS = 4
+const ROW_H = 72 // 단 높이(px) = 박스칸 64 + 빔 8
+
+function groupBoxes(list: Item[]): BoxGroup[] {
+  const m = new Map<string, Item[]>()
+  for (const it of list) {
+    const k = it.box_no ?? ''
+    if (!m.has(k)) m.set(k, [])
+    m.get(k)!.push(it)
+  }
+  return [...m.entries()]
+    .map(([b, arr]) => ({ boxNo: b === '' ? null : b, items: arr }))
+    .sort((x, y) => String(x.boxNo ?? '').localeCompare(String(y.boxNo ?? ''), 'ko', { numeric: true }))
+}
+
+// 한 단의 박스를 칸에 배치: 번호 규칙에 맞으면 정위치, 아니면(입력 오류 등) 남는 칸부터 채움
+function layoutShelf(level: number, boxes: BoxGroup[]): (BoxGroup | null)[] {
+  const slots: (BoxGroup | null)[] = Array(SLOTS).fill(null)
+  const rest: BoxGroup[] = []
+  for (const b of boxes) {
+    const idx = b.boxNo == null ? -1 : Number(b.boxNo) - ((level - 1) * SLOTS + 1)
+    if (Number.isInteger(idx) && idx >= 0 && idx < SLOTS && !slots[idx]) slots[idx] = b
+    else rest.push(b)
+  }
+  for (const b of rest) {
+    const i = slots.indexOf(null)
+    if (i >= 0) slots[i] = b
+    else slots.push(b)
+  }
+  return slots
+}
 
 function RackDetailModal({ rackNo, label, items, terminals, focus, onBoxClick, onClose }: {
   rackNo: string; label: string; items: Item[]; terminals: BoxTerminal[]; focus?: RackFocus
   onBoxClick: (b: { shelf: string; boxNo: string | null; items: Item[] }) => void; onClose: () => void
 }) {
-  // 검색에서 열린 경우: 해당 선반·박스 강조 + 스크롤
-  const focusRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { focusRef.current?.scrollIntoView({ block: 'center' }) }, [focus])
   const isFocusBox = (shelf: string, boxNo: string | null) =>
     !!focus && focus.shelf === shelf && (focus.boxNo ?? '') === (boxNo ?? '')
   const rackItems = items.filter(i => i.rack_no === rackNo)
-  const byShelf: Record<string, Item[]> = {}
+
+  // 숫자 선반 → 단, 그 외(null·빈값) → 미지정
+  const byLevel = new Map<number, Item[]>()
+  const unassigned: Item[] = []
   for (const it of rackItems) {
-    const s = it.shelf ?? '미지정'
-    ;(byShelf[s] ??= []).push(it)
+    const n = Number(it.shelf)
+    if (it.shelf && Number.isInteger(n) && n >= 1) {
+      if (!byLevel.has(n)) byLevel.set(n, [])
+      byLevel.get(n)!.push(it)
+    } else unassigned.push(it)
   }
-  // 선반 → 박스(box_no) 2단 그룹
-  const shelves: [string, BoxGroup[]][] = Object.entries(byShelf)
-    .sort(([a], [b]) => a.localeCompare(b, 'ko', { numeric: true }))
-    .map(([shelfName, shelfItems]) => {
-      const boxMap = new Map<string, Item[]>()
-      for (const it of shelfItems) {
-        const k = it.box_no ?? ''
-        if (!boxMap.has(k)) boxMap.set(k, [])
-        boxMap.get(k)!.push(it)
-      }
-      const boxes: BoxGroup[] = [...boxMap.entries()]
-        .map(([b, arr]) => ({ boxNo: b === '' ? null : b, items: arr }))
-        .sort((x, y) => String(x.boxNo ?? '').localeCompare(String(y.boxNo ?? ''), 'ko', { numeric: true }))
-      return [shelfName, boxes] as [string, BoxGroup[]]
-    })
+  const topLevel = Math.max(6, ...byLevel.keys())
+  const levels = Array.from({ length: topLevel }, (_, i) => topLevel - i) // 위 → 아래
+    .map(level => ({ level, slots: layoutShelf(level, groupBoxes(byLevel.get(level) ?? [])) }))
+  const cols = Math.max(SLOTS, ...levels.map(l => l.slots.length))
+  const looseBoxes = groupBoxes(unassigned)
+
+  const boxTile = (shelf: string, box: BoxGroup, key: string) => {
+    const qty = box.items.reduce((s, it) => s + (it.quantity || 0), 0)
+    const ihCount = terminalsForBox(box.items, terminals).length
+    const hit = isFocusBox(shelf, box.boxNo)
+    return (
+      <button
+        key={key}
+        type="button"
+        onClick={() => onBoxClick({ shelf, boxNo: box.boxNo, items: box.items })}
+        title={`선반 ${shelf} · 박스 ${box.boxNo ?? '미지정'}`}
+        className={`relative h-full w-full min-w-0 rounded-[3px] border text-center px-1 py-1 transition-transform hover:-translate-y-[2px] ${
+          hit ? 'box-target border-[#D60051] ring-2 ring-[#D60051]' : 'border-[#B98A4E]'}`}
+        style={{ background: hit ? 'linear-gradient(180deg,#FFE3EC,#F7C6D6)' : 'linear-gradient(180deg,#E9C99A,#D9B27A)' }}
+      >
+        <div className={`text-[15px] font-extrabold leading-none ${hit ? 'text-[#D60051]' : 'text-[#5B3D16]'}`}>{box.boxNo ?? '-'}</div>
+        <div className="text-[9px] text-[#5B3D16]/80 mt-1 leading-tight truncate">
+          {box.items.length}품목 · {qty.toLocaleString()}개{ihCount > 0 ? ` · IH ${ihCount}` : ''}
+        </div>
+      </button>
+    )
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className="bg-white rounded-xl shadow-xl w-[680px] max-w-full max-h-[82vh] flex flex-col modal-pop" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#E3E1DE]">
-          <div className="flex items-center gap-2">
-            <span className="text-[14px] font-bold text-[#D60051]">📍 {label}</span>
-            <span className="text-[11px] text-[#8A949C]">{rackItems.length}개 품목</span>
+      <div className="bg-white rounded-xl shadow-xl w-[680px] max-w-full max-h-[90vh] flex flex-col modal-pop" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#E3E1DE]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-[14px] font-bold text-[#D60051] flex-shrink-0">{label}</span>
+            <span className="text-[11px] text-[#8A949C] flex-shrink-0">{rackItems.length}개 품목</span>
             {focus && (
-              <span className="text-[11px] px-2 py-0.5 rounded bg-[#FCEEF3] text-[#D60051] truncate max-w-[300px]">
-                🔍 {focus.itemName} → 선반 {focus.shelf} · 박스 {focus.boxNo ?? '미지정'}
+              <span className="text-[11px] px-2 py-0.5 rounded bg-[#FCEEF3] text-[#D60051] truncate">
+                {focus.itemName} → 선반 {focus.shelf} · 박스 {focus.boxNo ?? '미지정'}
               </span>
             )}
           </div>
           <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none">×</button>
         </div>
-        <div className="p-4 overflow-y-auto">
+
+        <div className="p-4 overflow-y-auto bg-gradient-to-b from-[#F6F6F7] to-[#E9E8E5] rounded-b-xl">
           {rackItems.length === 0 ? (
             <div className="text-[12px] text-[#8A949C] py-8 text-center">이 렉에 등록된 자재가 없습니다.</div>
-          ) : shelves.map(([shelfName, boxes], si) => (
-            <div
-              key={shelfName}
-              className={`shelf-reveal mb-2.5 last:mb-0 rounded-lg border bg-[#F6F6F7] overflow-hidden ${focus?.shelf === shelfName ? 'border-[#D60051]' : 'border-[#E3E1DE]'}`}
-              style={{ animationDelay: `${si * 70}ms` }}
-            >
-              {/* 선반 헤더 (렉 가로 칸처럼) */}
-              <div className="flex items-center gap-2 px-3 py-1.5 bg-gradient-to-r from-[#FCEEF3] to-transparent border-b border-[#E3E1DE]">
-                <span className="text-[11px] font-bold text-[#D60051]">🗄️ 선반 {shelfName}</span>
-                <span className="text-[10px] text-[#8A949C]">박스 {boxes.length}개</span>
+          ) : (
+            <>
+              <div className="text-[10px] text-[#8A949C] mb-2 text-center">렉 정면 · 1단(박스 1~4)이 맨 아래</div>
+              {/* 렉 정면도: 단 라벨 | 좌기둥 + 단별 박스·빔 + 우기둥, 아래 바닥 */}
+              <div className="rack-approach mx-auto max-w-[580px] flex">
+                <div className="w-8 flex-shrink-0">
+                  {levels.map(({ level }) => (
+                    <div key={level} style={{ height: ROW_H }}
+                      className={`flex items-center justify-end pr-1.5 text-[10px] font-bold ${focus?.shelf === String(level) ? 'text-[#D60051]' : 'text-[#5A666F]'}`}>
+                      {level}단
+                    </div>
+                  ))}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex">
+                    <div className="w-2.5 flex-shrink-0 rounded-t-sm bg-gradient-to-r from-[#6B7680] to-[#8A949C]" />
+                    <div className="flex-1 min-w-0 bg-[#2F3941]/[0.06]">
+                      {levels.map(({ level, slots }) => {
+                        const shelf = String(level)
+                        return (
+                          <div key={level} style={{ height: ROW_H }} className="flex flex-col">
+                            <div className="flex-1 grid gap-1.5 px-1.5 pt-2 pb-1" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+                              {Array.from({ length: cols }, (_, ci) => {
+                                const box = slots[ci]
+                                return box
+                                  ? boxTile(shelf, box, `${level}-${ci}`)
+                                  : <div key={`${level}-${ci}`} className="rounded-[3px] border border-dashed border-[#C9CED3]" />
+                              })}
+                            </div>
+                            {/* 선반 빔 */}
+                            <div className={`h-2 flex-shrink-0 ${focus?.shelf === shelf ? 'bg-[#D60051]' : 'bg-[#E08A3C]'} shadow-[0_2px_0_rgba(0,0,0,.18)]`} />
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div className="w-2.5 flex-shrink-0 rounded-t-sm bg-gradient-to-l from-[#6B7680] to-[#8A949C]" />
+                  </div>
+                  {/* 바닥 */}
+                  <div className="h-2.5 rounded-b bg-[#2F3941]" />
+                </div>
               </div>
-              {/* 박스번호 칩 */}
-              <div className="p-2 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-1.5">
-                {boxes.map((box, bi) => {
-                  const qty = box.items.reduce((s, it) => s + (it.quantity || 0), 0)
-                  const ihCount = terminalsForBox(box.items, terminals).length
-                  return (
-                    <button
-                      key={box.boxNo ?? `none-${bi}`}
-                      ref={isFocusBox(shelfName, box.boxNo) ? focusRef : undefined}
-                      onClick={() => onBoxClick({ shelf: shelfName, boxNo: box.boxNo, items: box.items })}
-                      className={`text-left px-2.5 py-2 rounded-lg border bg-white hover:border-[#D60051] hover:bg-[#FCEEF3]/40 hover:-translate-y-[1px] transition-all ${
-                        isFocusBox(shelfName, box.boxNo) ? 'border-[#D60051] bg-[#FCEEF3] ring-2 ring-[#D60051]/40' : 'border-[#E3E1DE]'}`}
-                    >
-                      <div className="flex items-center gap-1 text-[12px] font-bold text-[#111111] truncate leading-tight">
-                        <span>📦</span>
-                        <span className="truncate">{box.boxNo ?? '박스 미지정'}</span>
-                      </div>
-                      <div className="text-[10px] text-[#8A949C] mt-0.5">
-                        품목 {box.items.length} · {qty.toLocaleString()}개
-                        {ihCount > 0 && <span className="text-[#2F3941]"> · IH {ihCount}</span>}
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
+
+              {looseBoxes.length > 0 && (
+                <div className="mt-4 rounded-lg border border-[#E3E1DE] bg-white p-2">
+                  <div className="text-[11px] font-bold text-[#5A666F] mb-1.5">선반 미지정</div>
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                    {looseBoxes.map((box, bi) => (
+                      <div key={box.boxNo ?? `none-${bi}`} className="h-[56px]">{boxTile('미지정', box, `loose-${bi}`)}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </div>
     </div>

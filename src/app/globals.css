@@ -193,6 +193,29 @@ body {
   z-index: 30;
 }
 
+/* 렉 정면도 — 약도(위에서 내려다봄)에서 렉 앞에 선 사람 눈높이로 시점 전환 */
+@keyframes rack-approach {
+  0%   { opacity: 0; transform: perspective(900px) rotateX(64deg) translateY(-18%) scale(0.55); }
+  60%  { opacity: 1; transform: perspective(900px) rotateX(6deg) translateY(0) scale(0.97); }
+  100% { opacity: 1; transform: none; }
+}
+.rack-approach {
+  animation: rack-approach 0.85s cubic-bezier(.2,.7,.2,1) backwards;
+  transform-origin: 50% 100%;
+}
+/* 찾는 박스 — 시점 전환이 끝난 뒤 앞으로 튀어나오며 맥동 */
+@keyframes box-target {
+  0%, 100% { transform: translateY(-2px) scale(1.06); box-shadow: 0 0 0 3px rgba(214,0,81,.55), 0 8px 18px rgba(214,0,81,.45); }
+  50%      { transform: translateY(-2px) scale(1.02); box-shadow: 0 0 0 7px rgba(214,0,81,.15), 0 4px 10px rgba(214,0,81,.25); }
+}
+.box-target {
+  animation: box-target 1.1s ease-in-out 0.85s infinite;
+  z-index: 10;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rack-approach, .box-target { animation: none; }
+}
+
 /* 둘러보기(게스트) 모드 — 데이터 글자만 블러 처리
    테이블 셀 전체 + data-guest-blur 로 표시한 값 요소만 가림 (라벨·헤더·버튼은 그대로) */
 .guest-veil td,
