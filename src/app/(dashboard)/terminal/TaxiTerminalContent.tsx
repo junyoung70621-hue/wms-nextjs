@@ -89,7 +89,7 @@ function useDriverLabel() {
   useEffect(() => {
     driverNamesP ??= fetch('/api/taxi/drivers').then(r => r.json())
       .then(d => new Map<string, string>(((d.data ?? []) as { name: string; full_name: string | null }[])
-        .filter(x => x.full_name).map(x => [x.name, x.full_name!])))
+        .filter(x => x.full_name).map(x => [x.name, `${x.full_name} 기사`])))
       .catch(() => new Map())
     driverNamesP.then(setNames)
   }, [])
