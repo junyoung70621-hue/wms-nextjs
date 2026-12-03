@@ -85,6 +85,12 @@ export async function DELETE(request: Request) {
   if (!id && !deliveryId) return NextResponse.json({ error: 'id 또는 delivery_id 필요' }, { status: 400 })
 
   const col = id ? 'id' : 'delivery_id'
+  // 기사 앱에서 서명받은 배송은 확인서 원본 → 여기서 삭제 불가 (인수인계 '무효' 처리로만 취소)
+  const { data: signed, error: se } = await supabase.from(TAXI_DELIVERY_TABLE).select('id')
+    .eq(col, id ?? deliveryId!).not('handover_id', 'is', null).limit(1)
+  if (se) return NextResponse.json({ error: se.message }, { status: 500 })
+  if (signed?.length) return NextResponse.json({ error: '서명된 인수인계 배송은 삭제할 수 없습니다' }, { status: 409 })
+
   const { error } = await supabase.from(TAXI_DELIVERY_TABLE).delete().eq(col, id ?? deliveryId!)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ ok: true })

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
+import TaxiAdminTab from './TaxiAdminTab'
 import {
   classifyTaxi, normalizeTrcnId, findTrcnIndex, countByDevice,
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
@@ -222,12 +223,14 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
           <TabsTrigger value="monthly" className="text-[12px]">월간 현황</TabsTrigger>
           <TabsTrigger value="history" className="text-[12px]">이력 조회</TabsTrigger>
           <TabsTrigger value="delivery" className="text-[12px]">배송 이력</TabsTrigger>
+          {perms.canWrite && <TabsTrigger value="admin" className="text-[12px]">기사·대리점</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="status" className="mt-4"><StatusTab perms={perms} /></TabsContent>
         <TabsContent value="monthly" className="mt-4"><MonthlyTab /></TabsContent>
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
+        {perms.canWrite && <TabsContent value="admin" className="mt-4"><TaxiAdminTab /></TabsContent>}
       </Tabs>
     </div>
   )
@@ -980,10 +983,21 @@ function InboundPanel({ onSaved }: { onSaved: () => void }) {
   )
 }
 
-const DRIVER_OPTIONS = [...DRIVER_PRIORITY]
+// 담당기사 선택지 = 기사 관리(taxi_drivers)의 활성 기사 + '추가출고'. API 실패 시 기존 고정 목록
+function useDriverOptions(): string[] {
+  const [opts, setOpts] = useState<string[]>([...DRIVER_PRIORITY])
+  useEffect(() => {
+    fetch('/api/taxi/drivers').then(r => r.json()).then(d => {
+      const names = (d.data ?? []).filter((x: { is_active: boolean }) => x.is_active).map((x: { name: string }) => x.name)
+      if (names.length) setOpts([...names, '추가출고'])
+    }).catch(() => {})
+  }, [])
+  return opts
+}
 
 // 양품출고 패널 (담당기사 일괄)
 function OutboundPanel({ onSaved }: { onSaved: () => void }) {
+  const DRIVER_OPTIONS = useDriverOptions()
   const [date, setDate] = useState(kstToday())
   const [driver, setDriver] = useState('')
   const [ids, setIds] = useState<string[]>([])
@@ -1294,9 +1308,10 @@ function DeliveryTab({ perms }: { perms: Perms }) {
   async function cancel(id: string) {
     if (!confirm('이 배송 기록을 취소(삭제)할까요? 해당 단말기는 다시 기사 재고로 표시됩니다.')) return
     setBusy(true)
-    await fetch('/api/taxi/deliveries', {
+    const r = await fetch('/api/taxi/deliveries', {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
     })
+    if (!r.ok) alert((await r.json().catch(() => ({}))).error ?? '삭제 실패')
     setBusy(false); load()
   }
 
