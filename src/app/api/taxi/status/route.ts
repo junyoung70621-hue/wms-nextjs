@@ -18,6 +18,7 @@ async function fetchAll(direction: 'in' | 'out'): Promise<TaxiMovement[]> {
       .from(TAXI_TABLE).select(SELECT)
       .eq('direction', direction)
       .order('uploaded_at', { ascending: false })
+      .order('id')   // 같은 업로드 시각(일괄 업로드)끼리 순서 고정 — 없으면 페이지 경계에서 행이 중복/누락됨
       .range(from, from + size - 1)
     if (error) throw new Error(error.message)
     all.push(...((data ?? []) as unknown as TaxiMovement[]))
@@ -36,6 +37,7 @@ async function fetchLatestDeliveryMap(): Promise<Map<string, string>> {
     const { data, error } = await supabase
       .from(TAXI_DELIVERY_TABLE).select('trcn_id, delivery_date, delivered_at')
       .order('delivered_at', { ascending: false })
+      .order('id')   // 동시각 배송 다건의 페이지 경계 중복/누락 방지
       .range(from, from + size - 1)
     if (error) throw new Error(error.message)
     for (const r of data ?? []) {
