@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/select'
 import {
   Upload, Pencil, ChevronDown, ChevronRight, Wrench, PackageCheck,
-  Truck, PackageX, X, Ban, Send,
+  Truck, PackageX, X, Ban, Send, Download,
 } from 'lucide-react'
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
@@ -220,6 +220,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
       <Tabs defaultValue="status">
         <TabsList className="flex-wrap h-auto">
           <TabsTrigger value="status" className="text-[12px]">현황</TabsTrigger>
+          <TabsTrigger value="drivers" className="text-[12px]">기사 보유</TabsTrigger>
           <TabsTrigger value="monthly" className="text-[12px]">월간 현황</TabsTrigger>
           <TabsTrigger value="history" className="text-[12px]">이력 조회</TabsTrigger>
           <TabsTrigger value="delivery" className="text-[12px]">배송 이력</TabsTrigger>
@@ -227,6 +228,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         </TabsList>
 
         <TabsContent value="status" className="mt-4"><StatusTab perms={perms} /></TabsContent>
+        <TabsContent value="drivers" className="mt-4"><DriverHoldingsTab /></TabsContent>
         <TabsContent value="monthly" className="mt-4"><MonthlyTab /></TabsContent>
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
@@ -449,6 +451,159 @@ function StatusTab({ perms }: { perms: Perms }) {
           onDone={(m) => { setStoreOpen(false); setStoreSel(new Set()); setMsg(m) }}
         />
       )}
+    </div>
+  )
+}
+
+// ── 탭: 기사 보유 ─────────────────────────────────────────────────────────────
+// 기사별 카드(단말기 합계·기종별·소모품·가장 오래 보유) + 전체 목록(검색·기종 필터·정렬·엑셀)
+const LONG_HOLD_DAYS = 30   // 이 이상 들고 있으면 주황 표시
+const ALL_DEVICES = '기종 전체'
+type HoldRow = { out_id: string; driver: string; trcn_id: string; device_type: string; out_date: string; days: number }
+type MatHolding = { driver_id: string; item_name: string; qty: number }
+
+function DriverHoldingsTab() {
+  const [st, setSt] = useState<TaxiStatus | null>(null)
+  const [mats, setMats] = useState<Map<string, { item_name: string; qty: number }[]>>(new Map())   // 기사 이름 → 소모품
+  const [loading, setLoading] = useState(true)
+  const [msg, setMsg] = useState('')
+  const [driver, setDriver] = useState<string | null>(null)   // null = 전체
+  const [device, setDevice] = useState(ALL_DEVICES)
+  const [q, setQ] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true); setMsg('')
+    const get = (u: string) => fetch(u).then(r => r.json()).catch(() => ({}))
+    const [s, dr, m] = await Promise.all([get('/api/taxi/status'), get('/api/taxi/drivers'), get('/api/taxi/materials')])
+    if (s.error || !s.drivers) { setMsg(s.error ?? '데이터를 불러오지 못했습니다.'); setSt(null) } else setSt(s)
+    // 소모품 원장은 기사 id 기준, 단말기 출고는 기사 이름 기준 → 이름으로 맞춤 (못 받으면 소모품만 생략)
+    const nameById = new Map<string, string>(((dr.data ?? []) as { id: string; name: string }[]).map(d => [d.id, d.name]))
+    const byName = new Map<string, { item_name: string; qty: number }[]>()
+    for (const h of (m.holdings ?? []) as MatHolding[]) {
+      const n = nameById.get(h.driver_id); if (!n || h.qty <= 0) continue
+      byName.set(n, [...(byName.get(n) ?? []), { item_name: h.item_name, qty: h.qty }])
+    }
+    setMats(byName)
+    setLoading(false)
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  const today = kstToday()
+  const rows = useMemo<HoldRow[]>(() => (st?.drivers ?? []).flatMap(g => g.items.map(i => ({
+    out_id: i.out_id, driver: g.driver, trcn_id: i.trcn_id, device_type: i.device_type, out_date: i.out_date,
+    days: Math.max(0, Math.round((Date.parse(today) - Date.parse(i.out_date)) / 86400000)),
+  })).sort((a, b) => b.days - a.days || a.trcn_id.localeCompare(b.trcn_id))), [st, today])
+  const devices = useMemo(() => TAXI_DEVICE_ORDER.filter(d => rows.some(r => r.device_type === d))
+    .concat([...new Set(rows.map(r => r.device_type))].filter(d => !TAXI_DEVICE_ORDER.includes(d))), [rows])
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase()
+    return rows.filter(r => (!driver || r.driver === driver) && (device === ALL_DEVICES || r.device_type === device)
+      && (!s || r.trcn_id.toLowerCase().includes(s)))
+  }, [rows, driver, device, q])
+  const { sorted, sortKey, sortDir, toggle } = useSort(filtered)
+
+  function downloadExcel() {
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sorted.map(r => ({
+      기사: r.driver, TRCN_ID: r.trcn_id, 기종: r.device_type, 출고일: r.out_date, 보유일수: r.days,
+    }))), '기사보유')
+    XLSX.writeFile(wb, `택시기사보유_${driver ?? '전체'}_${today}.xlsx`)
+  }
+
+  if (loading) return <div className="text-[12px] text-[#8A949C] py-8 text-center">불러오는 중…</div>
+  if (!st) return <div className="text-[12px] text-[#D60051] py-8 text-center">{msg}</div>
+
+  const total = rows.length
+  return (
+    <div className="space-y-4">
+      {/* 기사별 카드 — 누르면 아래 목록이 그 기사만 */}
+      <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-3">
+        {st.drivers.length === 0 && <div className="text-[12px] text-[#8A949C] py-6 text-center bg-white rounded-lg border border-[#E3E1DE]">기사 보유 재고 없음</div>}
+        {st.drivers.map(g => {
+          const on = driver === g.driver
+          const oldest = rows.filter(r => r.driver === g.driver).reduce((a, r) => Math.max(a, r.days), 0)
+          const long = rows.filter(r => r.driver === g.driver && r.days >= LONG_HOLD_DAYS).length
+          const m = mats.get(g.driver) ?? []
+          return (
+            <button key={g.driver} type="button" onClick={() => setDriver(on ? null : g.driver)} aria-pressed={on}
+              className={`text-left bg-white rounded-lg border-2 p-4 space-y-3 transition-colors ${on ? 'border-[#D60051]' : 'border-[#E3E1DE] hover:border-[#8A949C]'}`}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span data-guest-blur className="text-[15px] font-bold text-[#111111]">{g.driver}</span>
+                <span className="flex items-baseline gap-1">
+                  <span data-guest-blur className="text-[28px] font-bold leading-none font-heading text-[#D60051]">{g.count.toLocaleString()}</span>
+                  <span className="text-[12px] text-[#8A949C]">대</span>
+                </span>
+              </div>
+              <div className="divide-y divide-[#F1F1F0] text-[12px]">
+                {countByDevice(g.items).map(c => (
+                  <div key={c.device} className="flex justify-between py-1">
+                    <span className="text-[#2F3941]">{c.device}</span><b data-guest-blur className="text-[#111111]">{c.count}대</b>
+                  </div>
+                ))}
+                {m.map(x => (
+                  <div key={x.item_name} className="flex justify-between py-1">
+                    <span className="text-[#5A666F]">{x.item_name}</span><b data-guest-blur className="text-[#5A666F]">{x.qty}개</b>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[11px] text-[#5A666F]">
+                가장 오래 보유 <b data-guest-blur className={oldest >= LONG_HOLD_DAYS ? 'text-[#96620A]' : 'text-[#111111]'}>{oldest}일</b>
+                {long > 0 && <span className="text-[#96620A]">, {LONG_HOLD_DAYS}일 넘은 단말기 <b data-guest-blur>{long}대</b></span>}
+              </div>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* 목록 */}
+      <div className="bg-white rounded-lg border border-[#E3E1DE] p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-[13px] font-bold text-[#111111] mr-auto">
+            {driver ?? '전체 기사'} 보유 단말기 <span className="text-[#8A949C] font-normal">({filtered.length}{filtered.length !== total ? ` / ${total}` : ''})</span>
+            {driver && <button type="button" onClick={() => setDriver(null)} className="ml-2 text-[11px] font-normal text-[#D60051] hover:underline">전체 보기</button>}
+          </div>
+          <Select value={device} onValueChange={v => v !== null && setDevice(v)}>
+            <SelectTrigger className="h-8 w-32 text-[12px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_DEVICES} className="text-[12px]">{ALL_DEVICES}</SelectItem>
+              {devices.map(d => <SelectItem key={d} value={d} className="text-[12px]">{d}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          <Input value={q} onChange={e => setQ(e.target.value)} placeholder="TRCN_ID 검색" className="h-8 w-44 text-[12px]" />
+          <Button type="button" variant="outline" className="h-8 text-[12px] gap-1" disabled={!sorted.length} onClick={downloadExcel}>
+            <Download size={13} strokeWidth={2} /> 엑셀
+          </Button>
+          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={load}>새로고침</Button>
+        </div>
+        <div className="overflow-x-auto rounded border border-[#E3E1DE] max-h-[60vh]">
+          <table className="w-full text-[12px]">
+            <thead className="sticky top-0 bg-[#F6F6F7] text-[#5A666F]">
+              <tr>
+                <SortTh label="기사" field="driver" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
+                <SortTh label="TRCN_ID" field="trcn_id" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
+                <SortTh label="기종" field="device_type" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
+                <SortTh label="출고일" field="out_date" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
+                <SortTh label="보유 일수" field="days" sortKey={sortKey} sortDir={sortDir} onSort={toggle}
+                  className="px-2 py-1.5 text-right font-semibold" />
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.length === 0 ? (
+                <tr><td colSpan={5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
+              ) : sorted.map(r => (
+                <tr key={r.out_id} className="border-t border-[#F1F1F0]">
+                  <td data-guest-blur className="px-2 py-1.5 text-[#111111]">{r.driver}</td>
+                  <td data-guest-blur className="px-2 py-1.5 font-mono text-[#2F3941]">{r.trcn_id}</td>
+                  <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>
+                  <td className="px-2 py-1.5 text-[#5A666F]">{r.out_date}</td>
+                  <td data-guest-blur className={`px-2 py-1.5 text-right tabular-nums ${r.days >= LONG_HOLD_DAYS ? 'font-bold text-[#96620A]' : 'text-[#2F3941]'}`}>{r.days}일</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="text-[11px] text-[#8A949C]">※ 보유 일수 = 기사에게 출고된 날부터 오늘까지. {LONG_HOLD_DAYS}일 이상은 주황색. 열 제목을 누르면 정렬됩니다.</div>
+      </div>
     </div>
   )
 }

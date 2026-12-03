@@ -89,7 +89,7 @@ export interface TaxiStatusItem {
 export interface DriverGroup {
   driver: string
   count: number
-  items: { trcn_id: string; device_type: string; out_id: string }[]
+  items: { trcn_id: string; device_type: string; out_id: string; out_date: string }[]   // out_date = 기사에게 출고된 날
 }
 export interface TaxiStatus {
   metrics: {
@@ -158,7 +158,7 @@ export function computeTaxiStatus(
       if (!delv || key(outRec) > delv) {
         const d = outRec.driver_name || UNASSIGNED
         if (!driverMap.has(d)) driverMap.set(d, [])
-        driverMap.get(d)!.push({ trcn_id: outRec.trcn_id, device_type: outRec.device_type, out_id: outRec.id })
+        driverMap.get(d)!.push({ trcn_id: outRec.trcn_id, device_type: outRec.device_type, out_id: outRec.id, out_date: outRec.upload_date })
       }
     }
   }
