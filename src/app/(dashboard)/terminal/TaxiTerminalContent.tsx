@@ -81,6 +81,21 @@ function DeviceChips({ items }: { items: { device_type: string }[] }) {
   )
 }
 
+// ── 기사 이름 표시 ───────────────────────────────────────────────────────────
+// 데이터의 기사 값은 호칭(조기사·김기사 = 출고 엑셀의 담당기사 값)이라 그대로 두고, 화면에만 실제 성함(full_name)
+let driverNamesP: Promise<Map<string, string>> | null = null   // 페이지 안에서 한 번만 받음
+function useDriverLabel() {
+  const [names, setNames] = useState<Map<string, string>>(new Map())
+  useEffect(() => {
+    driverNamesP ??= fetch('/api/taxi/drivers').then(r => r.json())
+      .then(d => new Map<string, string>(((d.data ?? []) as { name: string; full_name: string | null }[])
+        .filter(x => x.full_name).map(x => [x.name, x.full_name!])))
+      .catch(() => new Map())
+    driverNamesP.then(setNames)
+  }, [])
+  return useCallback((n: string | null | undefined) => (n ? names.get(n) ?? n : '-'), [names])
+}
+
 // ══════════════════════════════════════════════════════════════════════════════
 // 메인
 // ══════════════════════════════════════════════════════════════════════════════
@@ -470,6 +485,7 @@ function DriverHoldingsTab() {
   const [driver, setDriver] = useState<string | null>(null)   // null = 전체
   const [device, setDevice] = useState(ALL_DEVICES)
   const [q, setQ] = useState('')
+  const label = useDriverLabel()
 
   const load = useCallback(async () => {
     setLoading(true); setMsg('')
@@ -505,9 +521,9 @@ function DriverHoldingsTab() {
   function downloadExcel() {
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sorted.map(r => ({
-      기사: r.driver, TRCN_ID: r.trcn_id, 기종: r.device_type, 출고일: r.out_date, 보유일수: r.days,
+      기사: label(r.driver), TRCN_ID: r.trcn_id, 기종: r.device_type, 출고일: r.out_date, 보유일수: r.days,
     }))), '기사보유')
-    XLSX.writeFile(wb, `택시기사보유_${driver ?? '전체'}_${today}.xlsx`)
+    XLSX.writeFile(wb, `택시기사보유_${driver ? label(driver) : '전체'}_${today}.xlsx`)
   }
 
   if (loading) return <div className="text-[12px] text-[#8A949C] py-8 text-center">불러오는 중…</div>
@@ -528,7 +544,7 @@ function DriverHoldingsTab() {
             <button key={g.driver} type="button" onClick={() => setDriver(on ? null : g.driver)} aria-pressed={on}
               className={`text-left bg-white rounded-lg border-2 p-4 space-y-3 transition-colors ${on ? 'border-[#D60051]' : 'border-[#E3E1DE] hover:border-[#8A949C]'}`}>
               <div className="flex items-baseline justify-between gap-2">
-                <span data-guest-blur className="text-[15px] font-bold text-[#111111]">{g.driver}</span>
+                <span data-guest-blur className="text-[15px] font-bold text-[#111111]">{label(g.driver)}</span>
                 <span className="flex items-baseline gap-1">
                   <span data-guest-blur className="text-[28px] font-bold leading-none font-heading text-[#D60051]">{g.count.toLocaleString()}</span>
                   <span className="text-[12px] text-[#8A949C]">대</span>
@@ -559,7 +575,7 @@ function DriverHoldingsTab() {
       <div className="bg-white rounded-lg border border-[#E3E1DE] p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-[13px] font-bold text-[#111111] mr-auto">
-            {driver ?? '전체 기사'} 보유 단말기 <span className="text-[#8A949C] font-normal">({filtered.length}{filtered.length !== total ? ` / ${total}` : ''})</span>
+            {driver ? label(driver) : '전체 기사'} 보유 단말기 <span className="text-[#8A949C] font-normal">({filtered.length}{filtered.length !== total ? ` / ${total}` : ''})</span>
             {driver && <button type="button" onClick={() => setDriver(null)} className="ml-2 text-[11px] font-normal text-[#D60051] hover:underline">전체 보기</button>}
           </div>
           <Select value={device} onValueChange={v => v !== null && setDevice(v)}>
@@ -592,7 +608,7 @@ function DriverHoldingsTab() {
                 <tr><td colSpan={5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
               ) : sorted.map(r => (
                 <tr key={r.out_id} className="border-t border-[#F1F1F0]">
-                  <td data-guest-blur className="px-2 py-1.5 text-[#111111]">{r.driver}</td>
+                  <td data-guest-blur className="px-2 py-1.5 text-[#111111]">{label(r.driver)}</td>
                   <td data-guest-blur className="px-2 py-1.5 font-mono text-[#2F3941]">{r.trcn_id}</td>
                   <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>
                   <td className="px-2 py-1.5 text-[#5A666F]">{r.out_date}</td>
@@ -792,13 +808,14 @@ function ItemTable({ items, selectable, selected, onToggle, onToggleAll }: {
 
 function DriverCard({ group, canWrite, onDeliver }: { group: DriverGroup; canWrite: boolean; onDeliver: () => void }) {
   const [open, setOpen] = useState(false)
+  const label = useDriverLabel()
   return (
     <div className="border border-[#E3E1DE] rounded-lg overflow-hidden">
       <div className="flex items-center gap-2 px-3 py-2 bg-[#F6F6F7]">
         <button type="button" onClick={() => setOpen(o => !o)}
           className="flex items-center gap-1.5 text-[12px] font-semibold text-[#111111] hover:text-[#D60051]">
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span data-guest-blur>{group.driver}</span>
+          <span data-guest-blur>{label(group.driver)}</span>
           <span data-guest-blur className="text-[#D60051] font-bold">{group.count}</span>
         </button>
         <div className="ml-auto flex items-center gap-2">
@@ -832,6 +849,7 @@ function DeliveryModal({ mode, groups, onClose, onDone }: {
   mode: 'driver' | 'dealer'; groups: DriverGroup[]; onClose: () => void; onDone: (msg: string) => void
 }) {
   const dealerMode = mode === 'dealer'
+  const label = useDriverLabel()
   const held = useMemo<HeldItem[]>(() => groups.flatMap(g => g.items.map(i => ({ ...i, driver: g.driver }))), [groups])
   const byId = useMemo(() => new Map(held.map(h => [h.trcn_id, h])), [held])
   const [sel, setSel] = useState<Set<string>>(() => new Set(dealerMode ? [] : held.map(h => h.trcn_id)))
@@ -977,7 +995,7 @@ function DeliveryModal({ mode, groups, onClose, onDone }: {
                     </td>
                     <td className="px-2 py-1.5 font-mono text-[#2F3941]">{it.trcn_id}</td>
                     <td className="px-2 py-1.5 text-[#111111]">{it.device_type}</td>
-                    {dealerMode && <td className="px-2 py-1.5 text-[#111111]">{it.driver}</td>}
+                    {dealerMode && <td className="px-2 py-1.5 text-[#111111]">{label(it.driver)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -1153,6 +1171,7 @@ function useDriverOptions(): string[] {
 // 양품출고 패널 (담당기사 일괄)
 function OutboundPanel({ onSaved }: { onSaved: () => void }) {
   const DRIVER_OPTIONS = useDriverOptions()
+  const label = useDriverLabel()
   const [date, setDate] = useState(kstToday())
   const [driver, setDriver] = useState('')
   const [ids, setIds] = useState<string[]>([])
@@ -1201,7 +1220,7 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
       })
       const d = await r.json()
       if (d.error) { setMsg(d.error); setBusy(false); return }
-      let mm = `출고 완료: ${d.inserted}건 (${driver})`
+      let mm = `출고 완료: ${d.inserted}건 (${label(driver)})`
       if (d.unclassified) mm += ` · 미분류 ${d.unclassified}건`
       if (d.dups) mm += ` · 중복 ${d.dups}건`
       if (d.removedFromBox) mm += ` · 박스에서 ${d.removedFromBox}개 제거`
@@ -1224,8 +1243,8 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
         <div>
           <label className="text-[11px] text-[#5A666F] block mb-0.5">담당기사 <span className="text-[#D60051]">*</span></label>
           <Select value={driver} onValueChange={v => v !== null && setDriver(v)}>
-            <SelectTrigger className="h-8 text-[12px] w-32 bg-white"><SelectValue placeholder="기사 선택" /></SelectTrigger>
-            <SelectContent>{DRIVER_OPTIONS.map(d => <SelectItem key={d} value={d} className="text-[12px]">{d}</SelectItem>)}</SelectContent>
+            <SelectTrigger className="h-8 text-[12px] w-32 bg-white"><SelectValue>{(v: string) => (v ? label(v) : '기사 선택')}</SelectValue></SelectTrigger>
+            <SelectContent>{DRIVER_OPTIONS.map(d => <SelectItem key={d} value={d} className="text-[12px]">{label(d)}</SelectItem>)}</SelectContent>
           </Select>
         </div>
       </div>
@@ -1279,6 +1298,7 @@ function exportMovements(rows: TaxiMovement[], from: string, to: string) {
 }
 
 function HistoryTab({ perms }: { perms: Perms }) {
+  const label = useDriverLabel()
   const [from, setFrom] = useState(daysAgo(30))
   const [to, setTo] = useState(kstToday())
   const [dir, setDir] = useState('전체')
@@ -1356,7 +1376,7 @@ function HistoryTab({ perms }: { perms: Perms }) {
                     <td className={`px-2 py-1.5 ${r.direction === 'out' ? 'text-[#0C7A57]' : 'text-[#D60051]'}`}>{r.direction === 'out' ? '출고' : '입고'}</td>
                     <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>
                     <td className="px-2 py-1.5 font-mono text-[#2F3941]">{r.trcn_id}</td>
-                    <td className="px-2 py-1.5 text-[#5A666F]">{r.driver_name ?? '-'}</td>
+                    <td className="px-2 py-1.5 text-[#5A666F]">{label(r.driver_name)}</td>
                     <td className="px-2 py-1.5 text-center">{r.is_terminated && <span className="text-[10px] font-bold text-[#D60051]">해지</span>}</td>
                     <td className="px-2 py-1.5 text-center">{r.is_repair_done && <span className="text-[10px] font-bold text-[#2F3941]">완료</span>}</td>
                     {perms.canWrite && (
@@ -1439,6 +1459,7 @@ function EditModal({ rec, onClose, onSaved }: { rec: TaxiMovement; onClose: () =
 
 // ── 탭4: 배송 이력 ────────────────────────────────────────────────────────────
 function DeliveryTab({ perms }: { perms: Perms }) {
+  const label = useDriverLabel()
   const [from, setFrom] = useState(daysAgo(30))
   const [to, setTo] = useState(kstToday())
   const [search, setSearch] = useState('')
@@ -1505,7 +1526,7 @@ function DeliveryTab({ perms }: { perms: Perms }) {
                     <td className="px-2 py-1.5 text-[#2F3941]">{r.delivery_date}</td>
                     <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>
                     <td className="px-2 py-1.5 font-mono text-[#2F3941]">{r.trcn_id}</td>
-                    <td className="px-2 py-1.5 text-[#5A666F]">{r.driver_name}</td>
+                    <td className="px-2 py-1.5 text-[#5A666F]">{label(r.driver_name)}</td>
                     <td className="px-2 py-1.5 text-[#8A949C]">{r.dealer_name ?? '-'}</td>
                     {perms.canWrite && (
                       <td className="px-2 py-1.5 text-center">
