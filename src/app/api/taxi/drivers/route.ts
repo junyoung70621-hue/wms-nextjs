@@ -38,8 +38,8 @@ export async function POST(request: Request) {
   return NextResponse.json({ ok: true })
 }
 
-// ── 기사 수정 / PIN 설정 / 잠금 해제 / 이름 변경 ───────────────────────────────
-// body: { id, full_name?, phone?, is_active?, sort_order?, name?, pin?, unlock? }
+// ── 기사 수정 / PIN 설정 / 잠금 해제 / 이름 변경 / 본인서명 초기화 ─────────────────
+// body: { id, full_name?, phone?, is_active?, sort_order?, name?, pin?, unlock?, clear_sig? }
 export async function PATCH(request: Request) {
   const a = await requireTaxiUser(true); if (a.res) return a.res
   const b = await request.json()
@@ -62,6 +62,11 @@ export async function PATCH(request: Request) {
   if (b.is_active !== undefined) patch.is_active = !!b.is_active
   if (b.sort_order !== undefined) patch.sort_order = Number(b.sort_order) || 100
   if (b.unlock) { patch.pin_fail_count = 0; patch.pin_locked_until = null }
+  // 서명 초기화: 기사 앱 다음 실행 때 서명 등록 화면이 다시 뜸. 지난 확인서는 건마다 서명을 복사해 둬서 영향 없음
+  if (b.clear_sig) {
+    patch.sig_path = null
+    await db.storage.from('taxi-signatures').remove([`driver/${id}/master.png`])
+  }
   if (b.pin !== undefined) {
     const pin = String(b.pin)
     const { data: cur } = await db.from('taxi_drivers').select('pin_version').eq('id', id).single()

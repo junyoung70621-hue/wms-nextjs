@@ -87,7 +87,16 @@ function DriversSection({ drivers, onChanged }: { drivers: Driver[]; onChanged: 
                         onClick={async () => { await run(api('/api/taxi/drivers', 'PATCH', { id: d.id, pin: pin[d.id] }), `${d.name} PIN 설정 완료`); setPin({ ...pin, [d.id]: '' }) }}>PIN 설정</Button>
                     </div>
                   </td>
-                  <td className={td}>{d.has_sig ? '등록' : '—'}</td>
+                  <td className={td}>
+                    {d.has_sig ? (
+                      <div className="flex items-center gap-1">
+                        <span className="text-[#0C7A57]">등록</span>
+                        <Button type="button" variant="outline" className="h-6 text-[11px] px-1.5"
+                          onClick={() => { if (confirm(`${d.full_name || d.name} 기사의 본인서명을 지울까요?
+기사 앱을 다시 열면 서명을 새로 등록해야 합니다.`)) run(api('/api/taxi/drivers', 'PATCH', { id: d.id, clear_sig: true }), `${d.full_name || d.name} 서명 초기화됨`) }}>초기화</Button>
+                      </div>
+                    ) : '—'}
+                  </td>
                   <td className={td}><input type="checkbox" checked={d.is_active} onChange={x => run(api('/api/taxi/drivers', 'PATCH', { id: d.id, is_active: x.target.checked }), '저장됨')} /></td>
                   <td className={td}>
                     {e ? (
