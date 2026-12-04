@@ -225,6 +225,7 @@ function ItemModal({ item, items, canEdit, location, onClose, onSaved, onBoxChan
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           id: item.id,
+          base_quantity: item.quantity, // 서버: 수량 그대로면 미변경, 바꿨으면 이 값일 때만 적용
           item_name: form.item_name,
           quantity: Number(form.quantity) || 0,
           rack_no: form.rack_no || null,

@@ -45,12 +45,14 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: '권한 없음' }, { status: 403 })
   }
 
-  const { id, reason, delta: step, ...fields } = await request.json()
+  const { id, reason, delta: step, base_quantity, ...fields } = await request.json()
   if (!id) return NextResponse.json({ error: 'id 필요' }, { status: 400 })
 
   // 사용 차감/추가(증감량) — CAS로 동시 수정·음수 재고 방지 (QR 박스 스캔 화면 등)
   if (step !== undefined) {
     if (!Number.isInteger(step) || step === 0) return NextResponse.json({ error: '수량 오류' }, { status: 400 })
+    const { data: it } = await supabase.from('warehouse').select('category_mid').eq('id', id).single()
+    if (it?.category_mid === '단말기') return NextResponse.json({ error: '단말기는 IH 단위로 관리합니다' }, { status: 403 })
     const r = await applyStockDelta(id, step, session.user.id,
       (typeof reason === 'string' && reason.trim()) || (step > 0 ? '수량 증가' : '사용'))
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: 409 })
@@ -60,6 +62,10 @@ export async function PATCH(request: Request) {
   if ('quantity' in fields && !(Number(fields.quantity) >= 0)) {
     return NextResponse.json({ error: '수량은 0 이상이어야 합니다' }, { status: 400 })
   }
+  // 편집 폼은 열 때 수량(base_quantity)을 함께 보냄: 그대로면 수량은 안 건드림(그사이 QR·차량 차감 보존),
+  // 바꿨으면 아래 UPDATE를 그 값일 때만 적용(CAS) → 그사이 바뀌었으면 409
+  const hasBase = base_quantity !== undefined && base_quantity !== null
+  if (hasBase && 'quantity' in fields && Number(fields.quantity) === Number(base_quantity)) delete fields.quantity
 
   const allowed = new Set([
     'item_name', 'quantity', 'rack_no', 'shelf', 'box_no',
@@ -77,8 +83,13 @@ export async function PATCH(request: Request) {
   const { data: before } = await supabase
     .from('warehouse').select('quantity, location').eq('id', id).single()
 
-  const { error } = await supabase.from('warehouse').update(update).eq('id', id)
+  let q = supabase.from('warehouse').update(update).eq('id', id)
+  if (hasBase && 'quantity' in update) q = q.eq('quantity', Number(base_quantity))
+  const { data: updated, error } = await q.select('id')
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  if (!updated?.length) {
+    return NextResponse.json({ error: `그사이 다른 곳에서 수량이 바뀌었습니다 (현재 ${before?.quantity ?? '?'}개). 다시 열어 확인해 주세요.` }, { status: 409 })
+  }
 
   // 박스(랙/선반/박스/센터) 위치가 바뀌면 그 박스 안 단말기(box_terminals)도 함께 이동
   // — box_terminals 는 좌표 기준으로 조회되므로 동기화하지 않으면 단말기가 옛 위치에 남는다.

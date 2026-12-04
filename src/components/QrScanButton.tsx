@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ScanLine, X } from 'lucide-react'
 import jsQR from 'jsqr'
 
-// 박스 QR(/rack-map?rack=…&box=…) 스캔 → 해당 박스 팝업으로 이동.
+// 박스 QR(/rack-map?rack=…&box=…) → 박스 팝업, 현장 QR(/f/토큰) → 센터 창고·차량 화면.
 // iOS Safari엔 BarcodeDetector가 없어 jsQR 한 경로로 통일.
 export default function QrScanButton({ className = '' }: { className?: string }) {
   const [open, setOpen] = useState(false)
@@ -34,18 +34,22 @@ function Scanner({ onClose }: { onClose: () => void }) {
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
 
-    const scan = () => {
+    let last = 0
+    const scan = (t: number) => {
       const v = videoRef.current
       if (stopped || !v || !ctx) return
-      if (v.readyState >= 2 && v.videoWidth) {
-        canvas.width = v.videoWidth
-        canvas.height = v.videoHeight
-        ctx.drawImage(v, 0, 0)
+      // 10fps, 가로 640px로 축소해 디코드 (전체 해상도 매 프레임은 폰 발열·배터리 소모)
+      if (t - last >= 100 && v.readyState >= 2 && v.videoWidth) {
+        last = t
+        const scale = Math.min(1, 640 / v.videoWidth)
+        canvas.width = Math.round(v.videoWidth * scale)
+        canvas.height = Math.round(v.videoHeight * scale)
+        ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
         const code = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height)
         if (code?.data) {
-          const target = boxPath(code.data)
+          const target = qrPath(code.data)
           if (target) { stopped = true; onClose(); router.push(target); return }
-          setMsg('자재창고 박스 QR이 아닙니다')
+          setMsg('이 앱의 QR(박스·센터·차량)이 아닙니다')
         }
       }
       raf = requestAnimationFrame(scan)
@@ -91,10 +95,11 @@ function Scanner({ onClose }: { onClose: () => void }) {
   )
 }
 
-// QR 내용 → 앱 내부 경로 (도메인 무관, /rack-map + rack·box 파라미터만 허용)
-export function boxPath(text: string): string | null {
+// QR 내용 → 앱 내부 경로 (도메인 무관). 현장 QR(/f/토큰) 또는 박스 QR(/rack-map + rack·box)만 허용
+export function qrPath(text: string): string | null {
   try {
     const u = new URL(text, 'https://x')
+    if (/^\/f\/[A-Za-z0-9_-]{8,64}$/.test(u.pathname)) return u.pathname
     if (u.pathname !== '/rack-map' || !u.searchParams.get('rack') || !u.searchParams.get('box')) return null
     u.searchParams.set('t', String(Date.now())) // 같은 박스 재스캔도 팝업 다시 열림
     return `/rack-map?${u.searchParams.toString()}`

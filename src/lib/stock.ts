@@ -28,7 +28,8 @@ export async function adjustStock(
 }
 
 // 자재 수량 증감 + 이력(in/out) 기록 — 자재창고지도 사용 차감, QR 박스(PIN) 화면 공용
-export async function applyStockDelta(itemId: number, delta: number, actorId: string, reason: string) {
+// actorId null = 계정 없는 현장직원(차량 QR) — 이름은 reason 에 기록
+export async function applyStockDelta(itemId: number, delta: number, actorId: string | null, reason: string) {
   const { data: item } = await supabase.from('warehouse').select('location').eq('id', itemId).single()
   if (!item) return { ok: false as const, error: '자재 없음' }
   const r = await adjustStock(itemId, delta, { last_modified_by: actorId, last_modified_at: new Date().toISOString() })

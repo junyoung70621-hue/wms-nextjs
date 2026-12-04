@@ -26,9 +26,9 @@ export async function hubStaff(): Promise<{ id: string; name: string }[]> {
 }
 
 // 박스 화면 작업자: 로그인(관리자/자재센터) 우선, 없으면 PIN 세션의 직원 — 매번 DB로 자격 재확인
-export async function boxActor(): Promise<{ id: string; name: string } | null> {
+export async function boxActor(): Promise<{ id: string; name: string; viaLogin?: boolean } | null> {
   const u = (await getSession()).user
-  if (u && (u.role === 'admin' || isHub(u))) return { id: u.id, name: u.name }
+  if (u && (u.role === 'admin' || isHub(u))) return { id: u.id, name: u.name, viaLogin: true }
   const userId = (await getQrSession()).userId
   if (!userId) return null
   const { data } = await supabase.from('users')

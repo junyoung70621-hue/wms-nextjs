@@ -12,16 +12,19 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
   const [state, setState] = useState<'loading' | 'pin' | 'ready' | 'error'>('loading')
   const [items, setItems] = useState<Item[]>([])
   const [actor, setActor] = useState('')
+  const [viaLogin, setViaLogin] = useState(false) // 로그인 작업자는 PIN '변경' 무의미 → 숨김
   const [msg, setMsg] = useState('')
 
   const qs = new URLSearchParams({ rack, ...(shelf ? { shelf } : {}), box }).toString()
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/box?${qs}`)
-    if (res.status === 401) { setState('pin'); return }
-    const d = await res.json()
-    if (!res.ok) { setMsg(d.error || '불러오기 실패'); setState('error'); return }
-    setItems(d.items); setActor(d.actor); setState('ready')
+    try {
+      const res = await fetch(`/api/box?${qs}`)
+      if (res.status === 401) { setState('pin'); return }
+      const d = await res.json()
+      if (!res.ok) { setMsg(d.error || '불러오기 실패'); setState('error'); return }
+      setItems(d.items); setActor(d.actor); setViaLogin(d.viaLogin); setState('ready')
+    } catch { setMsg('불러오기 실패 — 신호가 약하면 잠시 후 새로고침해 주세요'); setState('error') }
   }, [qs])
 
   useEffect(() => { load() }, [load])
@@ -40,7 +43,7 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
         {state === 'ready' && (
           <div className="mt-1 flex items-center gap-2 text-[12px] text-[#5A666F]">
             작업자 <b className="text-[#111111]">{actor}</b>
-            <button onClick={changeUser} className="underline underline-offset-2">변경</button>
+            {!viaLogin && <button onClick={changeUser} className="underline underline-offset-2">변경</button>}
           </div>
         )}
       </header>

@@ -23,7 +23,7 @@ export async function GET(request: Request) {
   const items = (data ?? [])
     .filter(i => shelf ? Number(i.shelf) === Number(shelf) : !isLevel(i.shelf))
     .sort((a, b) => a.item_name.localeCompare(b.item_name, 'ko', { numeric: true }))
-  return NextResponse.json({ actor: actor.name, items })
+  return NextResponse.json({ actor: actor.name, viaLogin: !!actor.viaLogin, items })
 }
 
 // PATCH {id, delta}: 수량 증감 (자재센터·단말기 외 자재만)

@@ -15,10 +15,11 @@ import { cn } from '@/lib/utils'
 import type { SessionUser } from '@/lib/session'
 import { GUEST_VIEWER } from '@/lib/guestViewer'
 import GuestCallout from '@/components/auth/GuestCallout'
-import { getViewableCenters, CENTERS, NO_WAREHOUSE, BUS_CENTERS } from '@/constants/centers'
+import { getViewableCenters, CENTERS, NO_WAREHOUSE, BUS_CENTERS, fieldManageableCenters } from '@/constants/centers'
 import TerminalBoxSection from '@/components/TerminalBoxSection'
 import MaterialRequestsContent from '../material-requests/MaterialRequestsContent'
 import UsageContent from '../usage/UsageContent'
+import FieldQrContent from '../field-qr/FieldQrContent'
 
 // ── 타입 ─────────────────────────────────────────────────────────────────────
 type Item = {
@@ -213,7 +214,8 @@ function ItemDetailModal({
       const res = await fetch('/api/warehouse/item', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: item.id, ...editData }),
+        // base_quantity: 열 때 수량 — 수량 안 바꿨으면 서버가 제외(QR·차량 차감 덮어쓰기 방지)
+        body: JSON.stringify({ id: item.id, ...editData, base_quantity: item.quantity }),
       })
       const j = await res.json()
       if (!res.ok) setEditMsg(`❌ ${j.error}`)
@@ -1491,12 +1493,15 @@ export default function WarehouseContent({ user, initialTab }: { user: SessionUs
   const [invNonce, setInvNonce] = useState(0)   // 관리자 삭제 후 재고 탭 강제 갱신
   const isAdmin  = user.role === 'admin'
   const isGuest  = user.role === 'guest'
+  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장
+  const canField = fieldManageableCenters(user.role, user.assigned_center ?? user.center).length > 0
 
   // 탑바 처리대기(이동)에서 ?tab=transfers 로 들어오면 해당 탭으로 시작 (유효한 탭만)
   const validTabs = new Set<string>([
     'inventory', 'transfers',
     ...(!isGuest ? ['material-requests', 'usage'] : []),
     ...(isAdmin ? ['admin'] : []),
+    ...(canField ? ['field'] : []),
   ])
   const activeTab = initialTab && validTabs.has(initialTab) ? initialTab : 'inventory'
 
@@ -1508,6 +1513,7 @@ export default function WarehouseContent({ user, initialTab }: { user: SessionUs
           <TabsTrigger value="transfers"  className="text-[13px]">이동 신청 현황</TabsTrigger>
           {!isGuest && <TabsTrigger value="material-requests" className="text-[13px]">자재요청</TabsTrigger>}
           {!isGuest && <TabsTrigger value="usage"             className="text-[13px]">사용내역</TabsTrigger>}
+          {canField && <TabsTrigger value="field"             className="text-[13px]">현장 차량</TabsTrigger>}
           {isAdmin  && <TabsTrigger value="admin"             className="text-[13px]">관리자</TabsTrigger>}
         </TabsList>
 
@@ -1528,6 +1534,12 @@ export default function WarehouseContent({ user, initialTab }: { user: SessionUs
         {!isGuest && (
           <TabsContent value="usage" className="mt-4">
             <UsageContent user={user} />
+          </TabsContent>
+        )}
+
+        {canField && (
+          <TabsContent value="field" className="mt-4">
+            <FieldQrContent />
           </TabsContent>
         )}
 

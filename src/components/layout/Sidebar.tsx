@@ -6,10 +6,10 @@ import { useState, useEffect } from 'react'
 import {
   LayoutGrid, Bus, CarTaxiFront, Boxes, History, BarChart3,
   ClipboardList, ShoppingCart, Map, Settings, Users, Megaphone,
-  MessageSquare, CircleUser, type LucideIcon,
+  MessageSquare, CircleUser, QrCode, type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import { NO_WAREHOUSE, NO_TAXI_TERMINAL } from '@/constants/centers'
+import { NO_WAREHOUSE, NO_TAXI_TERMINAL, fieldManageableCenters } from '@/constants/centers'
 import type { SessionUser } from '@/lib/session'
 
 type Counts = { mat_pending: number; pur_pending: number; unread_notices: number }
@@ -88,8 +88,11 @@ function getMenuSections(user: SessionUser | null): Section[] {
 
   const utilItems: Item[] = []
   // 자재창고 지도: 관리자/자재파트 + 자체 창고가 없는 센터(고객지원사업부)는 자재센터 지도 열람
-  if (isAdmin || isMaterials || (!isGuest && NO_WAREHOUSE.has(center)))
+  if (isAdmin || isMaterials || (!isGuest && (NO_WAREHOUSE.has(center) || center === '자재센터')))
     utilItems.push({ href: '/rack-map', label: '자재창고 지도', icon: Map })
+  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장
+  if (fieldManageableCenters(role, center).length)
+    utilItems.push({ href: '/field-qr', label: '현장 차량 QR', icon: QrCode })
   if (isAdmin) {
     utilItems.push({ href: '/admin', label: '관리자', icon: Settings })
     utilItems.push({ href: '/online-users', label: '접속 현황', icon: Users })
