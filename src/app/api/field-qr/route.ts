@@ -25,7 +25,7 @@ export async function GET(request: Request) {
     if ('error' in a) return a.error
     if (!row || a.center !== row.center) return NextResponse.json({ error: '권한 없음' }, { status: 403 })
     const { data, error } = await supabase.from('vehicle_stock_log')
-      .select('action, item_name, quantity, created_at').eq('staff_id', logId).order('created_at', { ascending: false }).limit(50)
+      .select('*').eq('staff_id', logId).order('created_at', { ascending: false }).limit(50)
     if (error) return fail(error)
     return NextResponse.json({ logs: data ?? [] })
   }

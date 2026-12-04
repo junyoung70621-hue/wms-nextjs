@@ -7,9 +7,9 @@ type Qr = { id: number; name: string | null; token: string; active: boolean }
 type Staff = Qr & { vehicle: { item_id: number; item_name: string; quantity: number }[] }
 type MatrixItem = { item_id: number; item_name: string; center_qty: number; held: number }
 type Data = { centers: string[]; center: string; centerQr: Qr; staff: Staff[]; items: MatrixItem[] }
-type Log = { action: 'load' | 'return' | 'use'; item_name: string | null; quantity: number; created_at: string }
+type Log = { action: keyof typeof ACTION; item_name: string | null; quantity: number; created_at: string; peer_name?: string | null }
 
-const ACTION = { load: '가져가기', return: '반납', use: 'A/S 사용' } as const
+const ACTION = { load: '가져가기', return: '반납', use: 'A/S 사용', give: '넘김', receive: '받음' } as const
 const th = 'px-3 py-2 text-left text-[11px] font-semibold text-[#5A666F] bg-[#F6F6F7] border-b border-[#E3E1DE] whitespace-nowrap'
 const td = 'px-3 py-2 text-[12px] text-[#111111] border-b border-[#F1F1F0] whitespace-nowrap'
 const btn = 'h-7 px-2.5 text-[11px] rounded-md border border-[#E3E1DE] text-[#2F3941] hover:bg-[#F1F1F0] disabled:opacity-50'
@@ -183,7 +183,7 @@ export default function FieldQrContent() {
                                     <tr key={i} className="text-[11px]">
                                       <td className="pr-4 py-0.5 text-[#8A949C] font-mono">{new Date(l.created_at).toLocaleString('ko-KR', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</td>
                                       <td className={`pr-4 py-0.5 font-semibold ${l.action === 'use' ? 'text-[#D60051]' : l.action === 'load' ? 'text-[#111111]' : 'text-[#5A666F]'}`}>{ACTION[l.action]}</td>
-                                      <td className="pr-4 py-0.5 text-[#111111]">{l.item_name}</td>
+                                      <td className="pr-4 py-0.5 text-[#111111]">{l.item_name}{l.peer_name && <span className="text-[#8A949C]"> ({l.action === 'give' ? '→' : '←'} {l.peer_name})</span>}</td>
                                       <td className="py-0.5 text-right font-semibold">{l.quantity}</td>
                                     </tr>
                                   ))}

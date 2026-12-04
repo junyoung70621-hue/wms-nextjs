@@ -57,8 +57,8 @@ export default async function FieldLabelsPage({ searchParams }: { searchParams: 
           <div className="text-[34pt] font-bold text-[#111111] leading-tight mt-[4mm]">{fieldLabel(labels[0])}</div>
           <div className="qr w-[140mm] h-[140mm] mt-[8mm]" dangerouslySetInnerHTML={{ __html: labels[0].svg }} />
           <div className="text-[14pt] text-[#2F3941] mt-[8mm] leading-relaxed">
-            휴대폰 카메라로 찍고 → 내 이름 선택 → 가져갈 수량 입력<br />
-            <span className="text-[11pt] text-[#8A949C]">센터 재고는 그대로, 내 차량 재고로 옮겨집니다</span>
+            휴대폰 카메라로 찍고 → 내 이름 선택 → <b>가져가기 / 반납</b> 선택<br />
+            <span className="text-[11pt] text-[#8A949C]">센터 재고는 그대로, 내 차량 재고만 바뀝니다</span>
           </div>
         </div>
       ) : (
