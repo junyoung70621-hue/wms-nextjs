@@ -82,14 +82,18 @@ export default function FieldQrContent() {
             ))}
           </div>
         )}
-        <div className="ml-auto flex gap-1.5">
+        <div className="ml-auto flex flex-wrap gap-1.5">
           <a href={`/f/${d.centerQr.token}`} target="_blank" rel="noopener"
             className="h-8 px-3 inline-flex items-center text-[12px] rounded-md border border-[#E3E1DE] text-[#2F3941] hover:bg-[#F1F1F0]">
             창고 QR 화면 열기
           </a>
-          <a href={`/field-labels?center=${encodeURIComponent(center)}`} target="_blank" rel="noopener"
+          <a href={`/field-labels?center=${encodeURIComponent(center)}&kind=center`} target="_blank" rel="noopener"
             className="h-8 px-3 inline-flex items-center text-[12px] rounded-md bg-[#D60051] text-white font-semibold hover:bg-[#A3003D]">
-            QR 라벨 인쇄
+            창고 QR 인쇄 (A4 크게)
+          </a>
+          <a href={`/field-labels?center=${encodeURIComponent(center)}`} target="_blank" rel="noopener"
+            className="h-8 px-3 inline-flex items-center text-[12px] rounded-md bg-[#111111] text-white font-semibold hover:bg-[#2F3941]">
+            차량 QR 라벨 인쇄
           </a>
           <button disabled={busy} className={btn + ' h-8'}
             onClick={() => patch(d.centerQr, 'reissue', '창고 QR을 재발급하면 기존에 붙인 QR은 더 이상 쓸 수 없습니다. 계속할까요?')}>
