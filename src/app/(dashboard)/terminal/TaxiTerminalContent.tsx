@@ -16,6 +16,7 @@ import {
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
 import TaxiAdminTab from './TaxiAdminTab'
+import { PerformanceTab, ConfirmTab } from './TaxiReportTabs'
 import {
   classifyTaxi, normalizeTrcnId, findTrcnIndex, countByDevice,
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
@@ -64,7 +65,7 @@ function parseExcelFile(file: File): Promise<{ ids: string[]; detected: boolean 
   })
 }
 
-interface Perms { userId: string; center: string; isAdmin: boolean; canWrite: boolean }
+interface Perms { userId: string; center: string; isAdmin: boolean; canWrite: boolean; isGuest: boolean }
 
 // ── 공통: 기종 카운트 칩 ────────────────────────────────────────────────────────
 function DeviceChips({ items }: { items: { device_type: string }[] }) {
@@ -227,7 +228,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
   const perms: Perms = useMemo(() => {
     const isAdmin = user.role === 'admin'
     const canWrite = isAdmin || (center === '자재센터' && user.role !== 'guest')
-    return { userId: user.id, center, isAdmin, canWrite }
+    return { userId: user.id, center, isAdmin, canWrite, isGuest: user.role === 'guest' }
   }, [user, center])
 
   return (
@@ -239,6 +240,8 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
           <TabsTrigger value="monthly" className="text-[12px]">월간 현황</TabsTrigger>
           <TabsTrigger value="history" className="text-[12px]">이력 조회</TabsTrigger>
           <TabsTrigger value="delivery" className="text-[12px]">배송 이력</TabsTrigger>
+          {!perms.isGuest && <TabsTrigger value="performance" className="text-[12px]">실적자료</TabsTrigger>}
+          {!perms.isGuest && <TabsTrigger value="confirms" className="text-[12px]">납품확인서</TabsTrigger>}
           {perms.canWrite && <TabsTrigger value="admin" className="text-[12px]">기사·대리점</TabsTrigger>}
         </TabsList>
 
@@ -247,6 +250,8 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         <TabsContent value="monthly" className="mt-4"><MonthlyTab /></TabsContent>
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
+        {!perms.isGuest && <TabsContent value="performance" className="mt-4"><PerformanceTab /></TabsContent>}
+        {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab /></TabsContent>}
         {perms.canWrite && <TabsContent value="admin" className="mt-4"><TaxiAdminTab /></TabsContent>}
       </Tabs>
     </div>
