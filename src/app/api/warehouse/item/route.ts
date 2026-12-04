@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
+import { applyStockDelta } from '@/lib/stock'
 
 // GET: 자재 이력 조회
 export async function GET(request: Request) {
@@ -44,8 +45,21 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: '권한 없음' }, { status: 403 })
   }
 
-  const { id, reason, ...fields } = await request.json()
+  const { id, reason, delta: step, ...fields } = await request.json()
   if (!id) return NextResponse.json({ error: 'id 필요' }, { status: 400 })
+
+  // 사용 차감/추가(증감량) — CAS로 동시 수정·음수 재고 방지 (QR 박스 스캔 화면 등)
+  if (step !== undefined) {
+    if (!Number.isInteger(step) || step === 0) return NextResponse.json({ error: '수량 오류' }, { status: 400 })
+    const r = await applyStockDelta(id, step, session.user.id,
+      (typeof reason === 'string' && reason.trim()) || (step > 0 ? '수량 증가' : '사용'))
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: 409 })
+    return NextResponse.json({ ok: true, quantity: r.after })
+  }
+
+  if ('quantity' in fields && !(Number(fields.quantity) >= 0)) {
+    return NextResponse.json({ error: '수량은 0 이상이어야 합니다' }, { status: 400 })
+  }
 
   const allowed = new Set([
     'item_name', 'quantity', 'rack_no', 'shelf', 'box_no',

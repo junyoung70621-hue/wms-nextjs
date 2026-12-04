@@ -27,6 +27,26 @@ export async function adjustStock(
   return { ok: false, error: '동시 수정 충돌 — 다시 시도해 주세요' }
 }
 
+// 자재 수량 증감 + 이력(in/out) 기록 — 자재창고지도 사용 차감, QR 박스(PIN) 화면 공용
+export async function applyStockDelta(itemId: number, delta: number, actorId: string, reason: string) {
+  const { data: item } = await supabase.from('warehouse').select('location').eq('id', itemId).single()
+  if (!item) return { ok: false as const, error: '자재 없음' }
+  const r = await adjustStock(itemId, delta, { last_modified_by: actorId, last_modified_at: new Date().toISOString() })
+  if (!r.ok) return r
+  await supabase.from('history').insert({
+    actor_id:            actorId,
+    item_id:             itemId,
+    action_type:         delta > 0 ? 'in' : 'out',
+    quantity:            Math.abs(delta),
+    reason,
+    from_center:         delta < 0 ? item.location : null,
+    to_center:           delta > 0 ? item.location : null,
+    snapshot_qty_before: r.before,
+    snapshot_qty_after:  r.after,
+  })
+  return r
+}
+
 // 박스(warehouse) 수량을 delta 만큼 증감 (0 미만은 0으로 클램프). CAS 재시도.
 export async function adjustBoxQuantity(warehouseId: number | null, delta: number) {
   if (!warehouseId || !delta) return

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
   Select, SelectContent, SelectItem,
   SelectTrigger, SelectValue,
@@ -150,6 +150,48 @@ function MoveBoxSection({ item, items, onMoved }: { item: Item; items: Item[]; o
   )
 }
 
+// 사용 차감 — 증감량(delta)으로 보내 서버가 CAS로 차감 (현재 수량 암산·덮어쓰기 실수 방지)
+function UseSection({ item, onDone }: { item: Item; onDone: () => void }) {
+  const [qty, setQty] = useState('')
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  async function use() {
+    const n = Number(qty)
+    if (!Number.isInteger(n) || n < 1 || n > item.quantity) { setMsg(`수량은 1 ~ ${item.quantity}개`); return }
+    setBusy(true); setMsg('')
+    try {
+      const res = await fetch('/api/warehouse/item', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, delta: -n, reason: reason.trim() || '사용' }),
+      })
+      const d = await res.json()
+      if (!res.ok || d.error) { setMsg(d.error || '차감 실패'); return }
+      setQty(''); setReason(''); setMsg(`${n}개 차감 완료`); onDone()
+    } catch { setMsg('차감 실패') } finally { setBusy(false) }
+  }
+
+  return (
+    <div className="rounded-lg border border-[#E3E1DE] bg-[#F6F6F7] p-2.5 space-y-1.5">
+      <div className="text-[11px] font-bold text-[#5A666F]">
+        사용(재고 차감) <span className="font-normal text-[#8A949C]">— 현재 {item.quantity.toLocaleString()}개</span>
+      </div>
+      <div className="flex gap-1.5">
+        <Input type="number" inputMode="numeric" min={1} max={item.quantity} value={qty}
+          onChange={e => setQty(e.target.value)} placeholder="사용 수량" className="h-9 w-24 text-[13px] bg-white" />
+        <Input value={reason} onChange={e => setReason(e.target.value)} placeholder="사유 (기본: 사용)"
+          className="h-9 flex-1 min-w-0 text-[13px] bg-white" />
+        <button onClick={use} disabled={busy || item.quantity < 1}
+          className="h-9 px-3 text-[13px] rounded-md bg-[#D60051] text-white hover:bg-[#A3003D] disabled:opacity-60 flex-shrink-0">
+          {busy ? '처리 중…' : '차감'}
+        </button>
+      </div>
+      {msg && <div className={`text-[11px] ${msg.endsWith('완료') ? 'text-[#2F3941]' : 'text-[#D60051]'}`}>{msg}</div>}
+    </div>
+  )
+}
+
 function ItemModal({ item, items, canEdit, location, onClose, onSaved, onBoxChanged }: {
   item: Item; items: Item[]; canEdit: boolean; location: string; onClose: () => void; onSaved: () => void; onBoxChanged: () => void
 }) {
@@ -212,12 +254,14 @@ function ItemModal({ item, items, canEdit, location, onClose, onSaved, onBoxChan
   const isTerminalBox = item.category_mid === '단말기'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
-      <div className={`bg-white rounded-xl shadow-xl p-5 max-w-full max-h-[85vh] overflow-y-auto space-y-3 ${isTerminalBox ? 'w-[440px]' : 'w-[340px]'}`} onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onClick={onClose}>
+      <div className={`bg-white rounded-xl shadow-xl p-5 max-w-full max-h-[85vh] overflow-y-auto space-y-3 ${isTerminalBox ? 'w-[440px]' : 'w-[360px]'}`} onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between">
           <h3 className="text-[14px] font-bold text-[#111111] truncate pr-2">{item.item_name}</h3>
           <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none flex-shrink-0">×</button>
         </div>
+
+        {canEdit && !isTerminalBox && <UseSection item={item} onDone={onBoxChanged} />}
 
         {canEdit ? (
           <>
@@ -336,8 +380,8 @@ function layoutShelf(level: number, boxes: BoxGroup[]): (BoxGroup | null)[] {
   return slots
 }
 
-function RackDetailModal({ rackNo, label, items, terminals, focus, onBoxClick, onClose }: {
-  rackNo: string; label: string; items: Item[]; terminals: BoxTerminal[]; focus?: RackFocus
+function RackDetailModal({ rackNo, label, items, terminals, focus, canEdit, onBoxClick, onClose }: {
+  rackNo: string; label: string; items: Item[]; terminals: BoxTerminal[]; focus?: RackFocus; canEdit: boolean
   onBoxClick: (b: { shelf: string; boxNo: string | null; items: Item[] }) => void; onClose: () => void
 }) {
   const isFocusBox = (shelf: string, boxNo: string | null) =>
@@ -395,7 +439,13 @@ function RackDetailModal({ rackNo, label, items, terminals, focus, onBoxClick, o
               </span>
             )}
           </div>
-          <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none">×</button>
+          <div className="flex items-center gap-3 flex-shrink-0">
+            {canEdit && rackItems.length > 0 && (
+              <a href={`/rack-labels?rack=${encodeURIComponent(rackNo)}`} target="_blank" rel="noopener"
+                className="text-[11px] font-semibold text-[#2F3941] underline underline-offset-2 hover:text-[#D60051]">이 렉 QR 라벨</a>
+            )}
+            <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none">×</button>
+          </div>
         </div>
 
         <div className="p-4 overflow-y-auto bg-gradient-to-b from-[#F6F6F7] to-[#E9E8E5] rounded-b-xl">
@@ -531,7 +581,19 @@ function BoxContentModal({ rackNo, shelf, boxNo, items, terminals, onItemClick, 
   )
 }
 
-export default function RackMapContent({ user }: { user: SessionUser | null }) {
+// 박스 QR 딥링크 좌표 (page.tsx가 searchParams에서 만들어 전달). t = 같은 박스 재스캔 구분용
+export type QrBox = { rack: string; shelf: string | null; box: string; t?: string | null }
+
+// 박스(랙·선반·박스번호)에 속한 자재 — RackDetailModal 묶음 규칙과 동일 (숫자 선반=단, 그 외='미지정')
+const isLevel = (s: string | null) => !!s && Number.isInteger(Number(s)) && Number(s) >= 1
+function boxItemsOf(data: Item[], rackNo: string, shelf: string, boxNo: string | null): Item[] {
+  return data.filter(i =>
+    i.rack_no === rackNo &&
+    (i.box_no || null) === boxNo &&
+    (shelf === '미지정' ? !isLevel(i.shelf) : Number(i.shelf) === Number(shelf)))
+}
+
+export default function RackMapContent({ user, qrBox = null }: { user: SessionUser | null; qrBox?: QrBox | null }) {
   const [items,    setItems]    = useState<Item[]>([])
   const [terminals, setTerminals] = useState<BoxTerminal[]>([])
   const [centers,  setCenters]  = useState<string[]>([])
@@ -541,7 +603,8 @@ export default function RackMapContent({ user }: { user: SessionUser | null }) {
   const [search,   setSearch]   = useState('')
   const [selected, setSelected] = useState<Item | null>(null)
   const [selectedRack, setSelectedRack] = useState<{ rackNo: string; label: string; focus?: RackFocus } | null>(null)
-  const [selectedBox, setSelectedBox] = useState<{ rackNo: string; shelf: string; boxNo: string | null; items: Item[] } | null>(null)
+  // 좌표만 보관 → 품목은 items 에서 매번 계산 (저장·차감 후 reload 시 박스 팝업 자동 갱신)
+  const [selectedBox, setSelectedBox] = useState<{ rackNo: string; shelf: string; boxNo: string | null } | null>(null)
   const [focused, setFocused] = useState(false)
   // 검색 결과 hover → 지도에서 해당 렉 깜빡임 / 클릭 → 대상 고정(렉 클릭 시 선반·박스 강조 팝업)
   const [hoverRack, setHoverRack] = useState<string | null>(null)
@@ -560,12 +623,14 @@ export default function RackMapContent({ user }: { user: SessionUser | null }) {
     const isManager = user.role === 'admin' || user.role === 'materials'
     // 자체 창고가 없는 센터(고객지원사업부)는 서버가 허용한 자재센터 지도를 조회
     const noOwnMap = NO_WAREHOUSE.has(userCenter)
-    fetch('/api/rack-map' + (isManager || noOwnMap ? '' : `?center=${encodeURIComponent(userCenter)}`))
+    // QR 딥링크면 자재센터 고정
+    const fixed = qrBox ? '자재센터' : isManager || noOwnMap ? null : userCenter
+    fetch('/api/rack-map' + (fixed ? `?center=${encodeURIComponent(fixed)}` : ''))
       .then(r => r.json())
       .then(d => {
         if (d.error) { setError(d.error); return }
         setCenters(d.centers ?? [])
-        setCenter(isManager || noOwnMap ? (d.centers?.[0] ?? '') : userCenter)
+        setCenter(fixed ?? (d.centers?.[0] ?? ''))
         setItems(d.data ?? [])
         setTerminals(d.terminals ?? [])
       })
@@ -594,6 +659,19 @@ export default function RackMapContent({ user }: { user: SessionUser | null }) {
     setCenter(c)
     reload(c)
   }
+
+  // 박스 QR 딥링크 → 초기 로드(자재센터) 완료 후 그 박스 팝업. 화면 안에서 재스캔하면 최신 데이터로 다시 로드.
+  const qrKey = qrBox ? [qrBox.rack, qrBox.shelf, qrBox.box, qrBox.t].join('|') : ''
+  const qrSeen = useRef('')
+  useEffect(() => {
+    if (!qrBox || !user || loading || error || qrSeen.current === qrKey) return
+    const first = qrSeen.current === ''
+    qrSeen.current = qrKey
+    setSelected(null); setSelectedRack(null)
+    setSelectedBox({ rackNo: qrBox.rack, shelf: qrBox.shelf ?? '미지정', boxNo: qrBox.box })
+    if (!first || center !== '자재센터') { setCenter('자재센터'); reload('자재센터') }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrKey, loading])
 
   // 수정 권한: 관리자 / 자재센터 직원(자재파트 포함, guest 제외) — /warehouse·박스단말기와 동일 기준
   const canEdit = !!user && (user.role === 'admin' || (userCenter === '자재센터' && user.role !== 'guest'))
@@ -744,6 +822,12 @@ export default function RackMapContent({ user }: { user: SessionUser | null }) {
           />
         )}
         <GuestCallout label="자재명·IH 검색 → 랙·선반·박스 위치 표시" />
+        {isHub && canEdit && (
+          <a href="/rack-labels" target="_blank" rel="noopener"
+            className="h-8 px-3 inline-flex items-center text-[12px] rounded-md border border-[#E3E1DE] text-[#2F3941] hover:bg-[#F1F1F0]">
+            박스 QR 라벨 인쇄
+          </a>
+        )}
         <span className="text-[11px] text-[#8A949C] ml-auto">
           {isHub
             ? target
@@ -837,20 +921,21 @@ export default function RackMapContent({ user }: { user: SessionUser | null }) {
           items={items}
           terminals={terminals}
           focus={selectedRack.focus}
-          onBoxClick={b => setSelectedBox({ rackNo: selectedRack.rackNo, ...b })}
+          canEdit={canEdit}
+          onBoxClick={b => setSelectedBox({ rackNo: selectedRack.rackNo, shelf: b.shelf, boxNo: b.boxNo })}
           onClose={() => setSelectedRack(null)}
         />
       )}
 
-      {/* 박스 내용물 팝업 */}
+      {/* 박스 내용물 팝업 — 품목 클릭 시 위에 수정 모달, 닫으면 박스로 복귀 */}
       {selectedBox && (
         <BoxContentModal
           rackNo={selectedBox.rackNo}
           shelf={selectedBox.shelf}
           boxNo={selectedBox.boxNo}
-          items={selectedBox.items}
+          items={boxItemsOf(items, selectedBox.rackNo, selectedBox.shelf, selectedBox.boxNo)}
           terminals={terminals}
-          onItemClick={it => { setSelected(it); setSelectedBox(null) }}
+          onItemClick={it => setSelected(it)}
           onClose={() => setSelectedBox(null)}
         />
       )}

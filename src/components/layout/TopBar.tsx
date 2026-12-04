@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { LogOut, LogIn, UserPlus, Search } from 'lucide-react'
 import type { SessionUser } from '@/lib/session'
 import { useAuthGate } from '../auth/AuthGate'
+import QrScanButton from '../QrScanButton'
 
 const ROLE_LABEL: Record<string, string> = {
   admin: '관리자', materials: '자재파트',
@@ -333,6 +334,8 @@ export default function TopBar({ user, collapsed, onToggle }: TopBarProps) {
           <span className="text-[#D9D9D9] mx-0.5">·</span>
           <span className="font-mono text-[11.5px] text-[#5A666F]">{today()}</span>
         </BarItem>
+
+        {user.role !== 'guest' && <QrScanButton />}
 
         <BarItem onClick={() => router.push('/mypage')} className="hidden sm:flex text-[#2F3941] font-medium">
           마이페이지
