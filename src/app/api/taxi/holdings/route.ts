@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireTaxiUser } from '@/lib/taxiAuth'
 import { TAXI_TABLE, TAXI_DELIVERY_TABLE } from '@/lib/taxiTracking'
 import { planRestore, removalDate, appendNote, REMOVED_MARK, type Move, type Delv } from '@/lib/taxiHoldings'
+import { all } from '@/lib/taxiReport'
 
 // 기사 보유 수정 (자재센터·관리자). 모든 수정은 흔적을 남김:
 //   복구·기사변경 → 출고 기록 notes / 서명 기록 → 인수인계 review_note / 빼기 → 배송 기록 notes / 소모품 → 원장 memo
@@ -15,6 +16,38 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MOVE = 'id,trcn_id,direction,driver_name,device_type,upload_date,uploaded_at,notes'
 const ids = (v: unknown, re: RegExp) => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(x => re.test(x)))].slice(0, 300)
+
+// GET: 기사가 대리점에서 받아 아직 자재센터 불량입고 전인 것 (기사 앱 회수 기록, 90일)
+//   단말기: 회수일 이후(같은 날 포함) 입고 기록이 없으면 아직 기사에게 있음 / 자재: 그런 단말기가 남은 회수 건의 자재
+//   { pickups: { [기사 호칭]: { terminals: [{trcn_id, device_type, reason, dealer, date}], materials: [{item, qty, dealer, date}] } } }
+export async function GET() {
+  const a = await requireTaxiUser(false); if (a.res) return a.res
+  const db = getSupabaseAdmin()
+  const since = new Date(Date.now() + 9 * 3600_000 - 90 * 86400_000).toISOString().slice(0, 10)
+  type H = { driver_name: string; dealer_name: string; handover_date: string; terminals: { trcn_id: string; device_type: string; reason?: string }[]; materials: { item: string; qty: number }[] }
+  let hs: H[]
+  try {
+    hs = await all<H>((x, y) => db.from('taxi_handovers').select('driver_name,dealer_name,handover_date,terminals,materials')
+      .eq('kind', 'pickup').neq('status', 'void').gte('handover_date', since).order('signed_at').order('id').range(x, y))
+  } catch (e) { return bad((e as Error).message, 500) }
+  const trcns = [...new Set(hs.flatMap(h => h.terminals.map(t => t.trcn_id)))]
+  const lastIn = new Map<string, string>()
+  for (let i = 0; i < trcns.length; i += 200) {
+    const { data, error } = await db.from(TAXI_TABLE).select('trcn_id,upload_date').eq('direction', 'in').in('trcn_id', trcns.slice(i, i + 200))
+    if (error) return bad(error.message, 500)
+    for (const r of data ?? []) if ((lastIn.get(r.trcn_id) ?? '') < r.upload_date) lastIn.set(r.trcn_id, r.upload_date)
+  }
+  type Out = { terminals: { trcn_id: string; device_type: string; reason: string; dealer: string; date: string }[]; materials: { item: string; qty: number; dealer: string; date: string }[] }
+  const pickups: Record<string, Out> = {}
+  for (const h of hs) {
+    const left = h.terminals.filter(t => (lastIn.get(t.trcn_id) ?? '') < h.handover_date)
+    if (!left.length) continue
+    const o = (pickups[h.driver_name] ??= { terminals: [], materials: [] })
+    for (const t of left) o.terminals.push({ trcn_id: t.trcn_id, device_type: t.device_type, reason: t.reason ?? '', dealer: h.dealer_name, date: h.handover_date })
+    for (const m of h.materials ?? []) if (m.qty > 0) o.materials.push({ item: m.item, qty: m.qty, dealer: h.dealer_name, date: h.handover_date })
+  }
+  return NextResponse.json({ pickups })
+}
 
 export async function POST(request: Request) {
   const a = await requireTaxiUser(true); if (a.res) return a.res

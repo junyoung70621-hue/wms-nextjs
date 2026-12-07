@@ -332,13 +332,22 @@ function StatusTab({ perms }: { perms: Perms }) {
   const [uploadDir, setUploadDir] = useState<'in' | 'out' | null>(null)
   const [dealerOpen, setDealerOpen] = useState(false)
   const [closeOpen, setCloseOpen] = useState(false)
+  const [extra, setExtra] = useState<DriverExtra>({ mats: {}, pickups: {} })
 
   const load = useCallback(async () => {
     setLoading(true); setMsg('')
-    const r = await fetch('/api/taxi/status')
-    const d = await r.json()
+    // 기사 카드 펼침용: 소모품 보유 + 대리점에서 받은 것 (로그인 안 한 둘러보기에선 실패 → 빈 값)
+    const opt = (u: string) => fetch(u).then(r => (r.ok ? r.json() : null)).catch(() => null)
+    const [d, mat, drv, hold] = await Promise.all([fetch('/api/taxi/status').then(r => r.json()), opt('/api/taxi/materials'), opt('/api/taxi/drivers'), opt('/api/taxi/holdings')])
     if (d.error) { setMsg(d.error); setSt(null) }
     else { setSt(d); setRepairSel(new Set()) }
+    const nameOf = new Map<string, string>(((drv?.data ?? []) as { id: string; name: string }[]).map(x => [x.id, x.name]))
+    const mats: DriverExtra['mats'] = {}
+    for (const m of (mat?.holdings ?? []) as MatHolding[]) {
+      const n = nameOf.get(m.driver_id)
+      if (n && m.qty > 0) (mats[n] ??= []).push({ item_name: m.item_name, qty: m.qty })
+    }
+    setExtra({ mats, pickups: hold?.pickups ?? {} })
     setLoading(false)
   }, [])
 
@@ -361,6 +370,9 @@ function StatusTab({ perms }: { perms: Perms }) {
   if (!st) return <div className="text-[12px] text-[#D60051] py-8 text-center">{msg || '데이터를 불러오지 못했습니다.'}</div>
 
   const m = st.metrics
+  // 자재센터 단말기가 없어도 대리점에서 받은 것·소모품만 가진 기사도 카드로
+  const cards: DriverGroup[] = [...st.drivers, ...[...new Set([...Object.keys(extra.pickups), ...Object.keys(extra.mats)])]
+    .filter(n => !st.drivers.some(g => g.driver === n)).map(n => ({ driver: n, count: 0, items: [] }))]
   return (
     <div className="space-y-4">
       {/* 메트릭 */}
@@ -448,10 +460,10 @@ function StatusTab({ perms }: { perms: Perms }) {
             <span className="text-[#8A949C] font-normal"> ({st.drivers.reduce((a, g) => a + g.count, 0)})</span>
             <GuestCallout side="left" label="기사별 보유 현황 · 배송완료 처리" />
           </div>
-          {st.drivers.length === 0 ? (
+          {cards.length === 0 ? (
             <div className="text-[11px] text-[#8A949C] py-3 text-center bg-[#F6F6F7] rounded">기사 보유 재고 없음</div>
-          ) : st.drivers.map(g => (
-            <DriverCard key={g.driver} group={g} canWrite={perms.canWrite}
+          ) : cards.map(g => (
+            <DriverCard key={g.driver} group={g} canWrite={perms.canWrite} mats={extra.mats[g.driver] ?? []} pickup={extra.pickups[g.driver]}
               onDeliver={() => setDeliverGroup(g)} />
           ))}
         </div>
@@ -877,21 +889,36 @@ function ItemTable({ items, selectable, selected, onToggle, onToggleAll }: {
   )
 }
 
-function DriverCard({ group, canWrite, onDeliver }: { group: DriverGroup; canWrite: boolean; onDeliver: () => void }) {
+type PickupHeld = {
+  terminals: { trcn_id: string; device_type: string; reason: string; dealer: string; date: string }[]
+  materials: { item: string; qty: number; dealer: string; date: string }[]
+}
+type DriverExtra = { mats: Record<string, { item_name: string; qty: number }[]>; pickups: Record<string, PickupHeld> }
+
+function DriverCard({ group, canWrite, onDeliver, mats, pickup }: {
+  group: DriverGroup; canWrite: boolean; onDeliver: () => void; mats: { item_name: string; qty: number }[]; pickup?: PickupHeld
+}) {
   const [open, setOpen] = useState(false)
   const label = useDriverLabel()
+  const pt = pickup?.terminals ?? [], pm = pickup?.materials ?? []
+  const matSum = mats.reduce((a, x) => a + x.qty, 0)
+  const head = 'text-[11px] font-bold text-[#2F3941]'
+  const chip = 'px-2 py-0.5 rounded bg-white border border-[#E3E1DE] text-[10px] text-[#2F3941]'
   return (
     <div className="border border-[#E3E1DE] rounded-lg overflow-hidden">
       <div className="flex items-center gap-2 px-3 py-2 bg-[#F6F6F7]">
-        <button type="button" onClick={() => setOpen(o => !o)}
+        <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
           className="flex items-center gap-1.5 text-[12px] font-semibold text-[#111111] hover:text-[#D60051]">
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           <span data-guest-blur>{label(group.driver)}</span>
           <span data-guest-blur className="text-[#D60051] font-bold">{group.count}</span>
         </button>
+        <span className="text-[11px] text-[#5A666F]" data-guest-blur>
+          센터 {group.count}{pt.length > 0 && <> / 대리점 불량 <b className="text-[#96620A]">{pt.length}</b></>}{matSum > 0 && <> / 소모품 {matSum}</>}
+        </span>
         <div className="ml-auto flex items-center gap-2">
           <DeviceChips items={group.items} />
-          {canWrite && (
+          {canWrite && group.count > 0 && (
             <Button type="button" variant="outline" className="h-7 text-[11px] gap-1" onClick={onDeliver}>
               <Send size={12} strokeWidth={1.9} /> 배송완료
             </Button>
@@ -899,13 +926,38 @@ function DriverCard({ group, canWrite, onDeliver }: { group: DriverGroup; canWri
         </div>
       </div>
       {open && (
-        <div className="px-3 py-2 flex flex-wrap gap-1.5">
-          {group.items.map(it => (
-            <span key={it.out_id} data-guest-blur className="px-2 py-0.5 rounded bg-white border border-[#E3E1DE] text-[10px] text-[#2F3941]">
-              <span className="font-mono">{it.trcn_id}</span>
-              <span className="text-[#8A949C] ml-1">{it.device_type}</span>
-            </span>
-          ))}
+        <div className="px-3 py-2 space-y-3" data-guest-blur>
+          <div className="space-y-1.5">
+            <div className={head}>자재센터에서 받은 것 <span className="font-normal text-[#8A949C]">(양품 단말기 {group.count}대{matSum > 0 ? `, 소모품 ${matSum}개` : ''})</span></div>
+            {group.items.length > 0 && <div className="flex flex-wrap gap-1.5">
+              {group.items.map(it => (
+                <span key={it.out_id} className={chip}>
+                  <span className="font-mono">{it.trcn_id}</span>
+                  <span className="text-[#8A949C] ml-1">{it.device_type}</span>
+                </span>
+              ))}
+            </div>}
+            {mats.length > 0 && <div className="flex flex-wrap gap-1.5">
+              {mats.map(x => <span key={x.item_name} className={chip}>{x.item_name} <b className="text-[#D60051]">{x.qty}</b></span>)}
+            </div>}
+            {!group.items.length && !mats.length && <div className="text-[11px] text-[#8A949C]">없음</div>}
+          </div>
+          <div className="space-y-1.5">
+            <div className={head}>대리점에서 받은 것 <span className="font-normal text-[#8A949C]">(기사 앱 회수, 아직 자재센터 불량입고 전 — 단말기 {pt.length}대)</span></div>
+            {pt.length > 0 ? (
+              <table className="w-full text-[11px]">
+                <thead><tr className="text-left text-[#8A949C]"><th className="font-normal py-0.5">단말기</th><th className="font-normal">기종</th><th className="font-normal">대리점</th><th className="font-normal">회수일</th><th className="font-normal">사유</th></tr></thead>
+                <tbody>{pt.map(t => (
+                  <tr key={t.trcn_id + t.date} className="border-t border-[#F1F1F0]">
+                    <td className="py-0.5 font-mono">{t.trcn_id}</td><td>{t.device_type}</td><td>{t.dealer}</td><td>{t.date.slice(5)}</td><td>{t.reason}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            ) : <div className="text-[11px] text-[#8A949C]">없음</div>}
+            {pm.length > 0 && <div className="flex flex-wrap gap-1.5">
+              {pm.map((x, i) => <span key={i} className={chip}>{x.item} <b className="text-[#96620A]">{x.qty}</b> <span className="text-[#8A949C]">{x.dealer} {x.date.slice(5)}</span></span>)}
+            </div>}
+          </div>
         </div>
       )}
     </div>
