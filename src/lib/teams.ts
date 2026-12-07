@@ -102,9 +102,8 @@ export function buildRequestCard(o: {
 
 // 실패해도 요청 처리는 막지 않는다(로그만). 반환값으로 성공 여부만 알림.
 // 페이로드는 Teams Workflows 웹훅 표준 형식(type=message, attachments[]) — 2026-10-26 실발송 검증
-export async function sendTeamsCard(card: Card): Promise<boolean> {
-  const url = process.env.TEAMS_REQUEST_WEBHOOK_URL
-  if (!url) { console.warn('[teams] TEAMS_REQUEST_WEBHOOK_URL 미설정 — 알림 생략'); return false }
+export async function sendTeamsCard(card: Card, url = process.env.TEAMS_REQUEST_WEBHOOK_URL): Promise<boolean> {
+  if (!url) { console.warn('[teams] 웹훅 주소 미설정 — 알림 생략'); return false }
   try {
     const res = await fetch(url, {
       method: 'POST',

@@ -4,13 +4,78 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireTaxiUser } from '@/lib/taxiAuth'
 import { all } from '@/lib/taxiReport'
 import { sendMail } from '@/lib/email'
-import { parseRows, sortRows, summarize, mailHtml } from '@/lib/taxiDayClose'
+import { sendTeamsCard, atecCard, atecHeader, atecNote, atecFooter, plainText } from '@/lib/teams'
+import { parseRows, sortRows, summarize, mailHtml, remarksOf, type DaySummary, type Line } from '@/lib/taxiDayClose'
 
 // 업무마감: 이동출고현황 엑셀(+비고 열) → 입고/출고 표·특이사항 메일 (정리한 엑셀 첨부)
 // form: file, action=preview|send, pad(패드 입고 수량, 빈칸이면 표시 안 함), extra(특이사항 직접)
-// 받는 사람: TAXI_CLOSE_MAIL_TO (쉼표로 여러 명). 없으면 테스트용 기본값
-const MAIL_TO = (process.env.TAXI_CLOSE_MAIL_TO || 'jy_kim@atecmobility.com').split(',').map(s => s.trim()).filter(Boolean)
+// 받는 사람: 화면에서 고쳐 app_settings('taxi_day_close') 에 저장 (GET 읽기 / PUT 저장). 저장 전엔 기본값
+//   발송 때는 화면에 지금 있는 목록(form to)으로 보냄 → 그날만 바꿔 보내기도 됨
+const DEFAULT_TO = (process.env.TAXI_CLOSE_MAIL_TO || 'jy_kim@atecmobility.com').split(',').map(s => s.trim()).filter(Boolean)
+const SETTING = 'taxi_day_close'
+const NEED_DB = 'DB 설정이 필요합니다 (db_migrations/app_settings.sql 실행)'
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status })
+/** 받는 사람 목록 검사 (중복 제거, 30명까지). 잘못된 주소가 있으면 그 주소를 알려 줌 */
+function recipients(v: unknown): string[] | string {
+  const list = [...new Set((Array.isArray(v) ? v : String(v ?? '').split(/[,;\s]+/)).map(x => String(x).trim()).filter(Boolean))]
+  const wrong = list.find(x => !EMAIL.test(x))
+  if (wrong) return `메일 주소가 올바르지 않습니다: ${wrong.slice(0, 60)}`
+  if (!list.length) return '받는 사람을 한 명 이상 넣어 주세요'
+  return list.length > 30 ? '받는 사람은 30명까지입니다' : list
+}
+
+export async function GET() {
+  const a = await requireTaxiUser(true); if (a.res) return a.res
+  const { data, error } = await getSupabaseAdmin().from('app_settings').select('value,updated_by,updated_at').eq('key', SETTING).maybeSingle()
+  const saved = data?.value?.to
+  return NextResponse.json({
+    to: Array.isArray(saved) && saved.length ? saved : DEFAULT_TO, saved: !!data, ready: !error,
+    updated: data ? `${data.updated_by ?? ''} ${String(data.updated_at).slice(0, 16).replace('T', ' ')}`.trim() : null,
+  })
+}
+
+export async function PUT(request: Request) {
+  const a = await requireTaxiUser(true); if (a.res) return a.res
+  const b = await request.json().catch(() => ({}))
+  const to = recipients(b.to)
+  if (typeof to === 'string') return bad(to)
+  const { error } = await getSupabaseAdmin().from('app_settings')
+    .upsert({ key: SETTING, value: { to }, updated_by: a.user.name, updated_at: new Date().toISOString() })
+  if (error) return bad(/app_settings/.test(error.message) ? NEED_DB : error.message, 500)
+  return NextResponse.json({ ok: true, to })
+}
+
+/** 팀즈 카드 (ATEC 테마) — 메일과 같은 표·특이사항. 채널: TAXI_TEAMS_WEBHOOK_URL */
+function teamsCard(s: DaySummary, o: { pad: number | null; extra: string; sender: string; to: string[] }) {
+  const t = (text: string, extra: object = {}) => ({ type: 'TextBlock', text, wrap: true, size: 'Small', ...extra })
+  const row = (cells: string[], head = false) => ({
+    type: 'TableRow', ...(head ? { style: 'emphasis' } : {}),
+    cells: cells.map((c, i) => ({ type: 'TableCell', items: [t(c, { horizontalAlignment: i === 1 || i === 2 ? 'Right' : 'Left', ...(head ? { weight: 'Bolder' } : {}) })] })),
+  })
+  const table = (title: string, lines: Line[], tot: { T300: number; T600: number }) => [
+    t(title, { size: 'Medium', weight: 'Bolder', spacing: 'Large' }),
+    { type: 'Table', firstRowAsHeaders: true, showGridLines: true, spacing: 'Small',
+      columns: [{ width: 3 }, { width: 1 }, { width: 1 }, { width: 3 }],
+      rows: [row(['구분', 'T300', 'T600', '전산 처리'], true),
+        ...lines.map(l => row([l.label, l.T300 ? String(l.T300) : '–', l.T600 ? String(l.T600) : '–', l.system])),
+        row(['합계', String(tot.T300), String(tot.T600), ''], true)] },
+  ]
+  const remarks = remarksOf(s, o.extra)
+  return atecCard([
+    ...atecHeader('택시 단말기 업무마감', `${s.label} 입출고 수량 및 이슈사항`),
+    { type: 'Container', style: 'emphasis', bleed: true, spacing: 'Medium', items: [{ type: 'FactSet', facts: [
+      { title: '입고', value: `${s.inTotal.T300 + s.inTotal.T600}대 (T300 ${s.inTotal.T300} / T600 ${s.inTotal.T600})` },
+      { title: '출고', value: `${s.outTotal.T300 + s.outTotal.T600}대 (T300 ${s.outTotal.T300} / T600 ${s.outTotal.T600})` },
+      { title: '패드 입고', value: o.pad === null ? '-' : `${o.pad}ea` },
+      { title: '메일', value: `${o.to.join(', ')} 에게 발송 (정리한 엑셀 첨부)` },
+    ] }] },
+    ...table('입고', s.inLines, s.inTotal),
+    ...table('출고', s.outLines, s.outTotal),
+    ...(remarks.length ? [atecNote('특이사항', plainText(remarks.join('\n')))] : []),
+    atecFooter(`자재센터 ${o.sender}`),
+  ])
+}
 const nm = (s: string) => s.replace(/\s/g, '')
 
 /** 셀 값 → 글자 (날짜 셀은 엑셀에 보이는 그대로) */
@@ -74,9 +139,12 @@ export async function POST(request: Request) {
   const s = summarize(parsed.rows, {
     isSeoul: d => seoul.has(nm(d)), pickupDealer, swaps,
   })
-  const html = mailHtml(s, { pad, extra, sender: a.user.name })
+  const fileName = `이동출고현황_${s.date.slice(2).replace(/-/g, '')}.xlsx`
+  const html = mailHtml(s, { pad, extra, sender: a.user.name, file: fileName })
   const action = String(form?.get('action') ?? 'preview')
-  if (action !== 'send') return NextResponse.json({ html, summary: s, rows: parsed.rows.length, to: MAIL_TO })
+  if (action !== 'send') return NextResponse.json({ html, summary: s, rows: parsed.rows.length })
+  const to = recipients(form?.get('to'))
+  if (typeof to === 'string') return bad(to)
 
   // 첨부: 일자 → 흐름 순으로 정리 + 비고 열 (No 는 다시 매김)
   const out = new ExcelJS.Workbook()
@@ -87,10 +155,12 @@ export async function POST(request: Request) {
   sh.columns.forEach((c, k) => { c.width = k === 2 || k === 13 ? 20 : Math.max(8, parsed.header[k].length * 2 + 4) })
   sh.views = [{ state: 'frozen', ySplit: 1 }]
   const [, m, d] = s.date.split('-')
-  const ymd = s.date.slice(2).replace(/-/g, '')
   try {
-    await sendMail(MAIL_TO, `택시 단말기 입출고 현황 (${m}월 ${d}일)`, html,
-      [{ filename: `이동출고현황_${ymd}.xlsx`, content: Buffer.from(await out.xlsx.writeBuffer()) }])
+    await sendMail(to, `[자재센터] 택시 단말기 입출고 현황 (${m}월 ${d}일)`, html,
+      [{ filename: fileName, content: Buffer.from(await out.xlsx.writeBuffer()) }])
   } catch (e) { return bad(`메일 발송 실패: ${(e as Error).message}`, 502) }
-  return NextResponse.json({ ok: true, to: MAIL_TO })
+  // 팀즈는 메일이 나간 뒤 (실패해도 메일은 이미 감 → 결과만 알려 줌)
+  const hook = process.env.TAXI_TEAMS_WEBHOOK_URL
+  const teams = hook ? await sendTeamsCard(teamsCard(s, { pad, extra, sender: a.user.name, to }), hook) : null
+  return NextResponse.json({ ok: true, to, teams })
 }

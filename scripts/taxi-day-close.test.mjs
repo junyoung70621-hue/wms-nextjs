@@ -48,10 +48,12 @@ test('흐름 분류·정렬·입출고 표·특이사항', () => {
   assert.deepEqual(s.localDealers, ['마산 제일공사'])
   assert.equal(s.unknownIn, 2)                               // 180700005, 182150004: 회수 기록 없음
 
-  const html = mailHtml(s, { pad: 8, extra: '<b>추가</b> 메모', sender: '김호석' })
-  assert.match(html, /26년 12월 04일 택시 단말기 입출고/)
-  assert.match(html, /패드 : 8ea 입고/)
-  assert.match(html, /-김호석 드림-/)
+  const html = mailHtml(s, { pad: 8, extra: '<b>추가</b> 메모', sender: '김호석', file: '이동출고현황_261204.xlsx' })
+  assert.match(html, /자재센터 자동발송 메일입니다/)
+  assert.match(html, /2026-12-03 ~ 2026-12-04 택시 단말기 입출고 수량/)
+  assert.match(html, />8ea</)
+  assert.match(html, /문의사항은 자재센터로 문의해 주시기 바랍니다/)
+  assert.match(html, /자재센터 김호석/)
   assert.match(html, /&lt;b&gt;추가&lt;\/b&gt; 메모/)            // 직접 쓴 글은 그대로 글자로
 })
 

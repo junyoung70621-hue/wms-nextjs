@@ -90,28 +90,68 @@ export type DaySummary = ReturnType<typeof summarize>
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-/** 메일 본문 (메일 프로그램은 <style> 을 무시 → 전부 인라인). 지금까지 손으로 보내던 양식 그대로 */
-export function mailHtml(s: DaySummary, o: { pad: number | null; extra: string; sender: string }): string {
+/** 특이사항 = 비고에서 묶은 것 + 직접 적은 것 */
+export const remarksOf = (s: DaySummary, extra: string) => [...s.remarks, ...extra.split('\n').map(x => x.trim()).filter(Boolean)]
+
+/** 메일 본문 — ATEC 테마(딥레드), 메일 프로그램은 <style> 을 무시하므로 전부 인라인 */
+export function mailHtml(s: DaySummary, o: { pad: number | null; extra: string; sender: string; file?: string }): string {
+  const BRAND = '#D60051', INK = '#111111', MUTED = '#8A949C', LINE = '#E7EAF0', TINT = '#FCEEF3'
+  const F = "font-family:'Malgun Gothic','Apple SD Gothic Neo',Arial,sans-serif;"
   const [y = '', m = '', d = ''] = s.date.split('-')
-  const B = 'border:1px solid #000;', G = 'background:#D0CECE;', F = "font-family:'Malgun Gothic',sans-serif;font-size:14px;"
-  const td = (v: string, st = '', attr = '') => `<td${attr} style="${B}padding:6px 10px;white-space:nowrap;${st}">${v}</td>`
-  const n = (v: number) => td(v ? String(v) : '-', 'text-align:right;')
-  const table = (title: string, lines: Line[], tot: { T300: number; T600: number }, totNote: string) => `
-    <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;${F}">
-      <tr>${td(`<b>${s.label}</b>`, `${G}text-align:center;width:180px;`, ' rowspan="2"')}${td(`<b>${title}</b>`, `${G}text-align:center;`, ' colspan="3"')}</tr>
-      <tr>${td('<b>T300</b>', `${G}text-align:center;width:80px;`)}${td('<b>T600</b>', `${G}text-align:center;width:80px;`)}${td('<b>전산 처리</b>', `${G}text-align:center;width:170px;`)}</tr>
-      ${lines.map(l => `<tr>${td(esc(l.label), 'text-align:center;')}${n(l.T300)}${n(l.T600)}${td(esc(l.system), 'text-align:center;')}</tr>`).join('')}
-      <tr>${td('<b>총합</b>', `${G}text-align:center;height:34px;`)}${td(`<b>${tot.T300}</b>`, `${G}text-align:right;`)}${td(`<b>${tot.T600}</b>`, `${G}text-align:right;`)}${td(totNote ? `<b>${esc(totNote)}</b>` : '', totNote ? 'background:#FFE699;text-align:center;' : G)}</tr>
+  const when = s.label === s.date ? `${y}년 ${+m}월 ${+d}일` : s.label
+  const num = (v: number) => v ? `<span style="color:${INK};">${v}</span>` : `<span style="color:#C4C9CE;">–</span>`
+  const cell = (v: string, st = '') => `<td style="padding:9px 12px;border-top:1px solid ${LINE};font-size:13px;white-space:nowrap;${st}">${v}</td>`
+  const table = (title: string, sub: string, lines: Line[], tot: { T300: number; T600: number }) => `
+    <div style="margin:22px 0 6px;font-size:15px;font-weight:700;color:${INK};">${title} <span style="font-size:12px;font-weight:400;color:${MUTED};">${sub}</span></div>
+    <table cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:collapse;width:100%;border:1px solid ${LINE};">
+      <tr style="background:${TINT};">
+        ${['구분', 'T300', 'T600', '전산 처리'].map((h, i) => `<th style="padding:9px 12px;font-size:12px;font-weight:700;color:${BRAND};text-align:${i === 1 || i === 2 ? 'right' : 'left'};white-space:nowrap;width:${['auto', '72px', '72px', '150px'][i]};">${h}</th>`).join('')}
+      </tr>
+      ${lines.map((l, i) => `<tr style="background:${i % 2 ? '#FAFBFC' : '#FFFFFF'};">${cell(esc(l.label), `color:${INK};`)}${cell(num(l.T300), 'text-align:right;width:64px;')}${cell(num(l.T600), 'text-align:right;width:64px;')}${cell(esc(l.system), `color:#5A666F;`)}</tr>`).join('')}
+      <tr style="background:#F6F6F7;">
+        ${cell('<b>합계</b>', `border-top:2px solid ${BRAND};`)}${cell(`<b>${tot.T300}</b>`, `text-align:right;border-top:2px solid ${BRAND};`)}${cell(`<b>${tot.T600}</b>`, `text-align:right;border-top:2px solid ${BRAND};`)}${cell('', `border-top:2px solid ${BRAND};`)}
+      </tr>
     </table>`
-  const remarks = [...s.remarks, ...o.extra.split('\n').map(x => x.trim()).filter(Boolean)]
-  return `<div style="${F}color:#000;">
-    <p>${y.slice(2)}년 ${m}월 ${d}일 택시 단말기 입출고 수량 및 이슈사항 아래와 같이 전달 드립니다.</p><br>
-    <p>감사합니다.</p><br>
-    <p>-${esc(o.sender)} 드림-</p><br>
-    <table cellpadding="0" cellspacing="0"><tr>
-      <td style="vertical-align:top;padding-right:48px;">${table('입고', s.inLines, s.inTotal, o.pad === null ? '' : `패드 : ${o.pad}ea 입고`)}</td>
-      <td style="vertical-align:top;">${table('출고', s.outLines, s.outTotal, '')}</td>
-    </tr></table><br>
-    ${remarks.map(r => `<p style="color:#E00000;font-weight:bold;text-decoration:underline;">* ${esc(r)}</p>`).join('')}
+  const tile = (label: string, big: string, small: string) => `
+    <td style="width:33%;padding:12px 14px;border:1px solid ${LINE};background:#FFFFFF;vertical-align:top;">
+      <div style="font-size:12px;color:${MUTED};">${label}</div>
+      <div style="font-size:24px;font-weight:800;color:${INK};line-height:1.3;">${big}</div>
+      <div style="font-size:12px;color:#5A666F;">${small}</div>
+    </td>`
+  const sumIn = s.inTotal.T300 + s.inTotal.T600, sumOut = s.outTotal.T300 + s.outTotal.T600
+  const remarks = remarksOf(s, o.extra)
+  return `
+  <div style="margin:0;padding:24px 12px;background:#F4F5F7;${F}">
+    <div style="max-width:640px;margin:0 auto;background:#FFFFFF;border:1px solid ${LINE};border-radius:14px;overflow:hidden;">
+      <div style="height:4px;background:${BRAND};"></div>
+      <div style="padding:20px 28px 14px;border-bottom:1px solid #F1F1F0;">
+        <div style="font-size:19px;font-weight:800;"><span style="color:${BRAND};">ATEC</span> <span style="color:${INK};">에이텍모빌리티</span></div>
+        <div style="margin-top:3px;font-size:12px;color:${MUTED};">자재센터 자동발송 메일</div>
+      </div>
+      <div style="padding:22px 28px 8px;color:${INK};font-size:14px;line-height:1.7;">
+        <div style="font-size:18px;font-weight:700;margin-bottom:12px;">택시 단말기 입출고 현황 <span style="color:${BRAND};">${esc(when)}</span></div>
+        <p style="margin:0 0 4px;">안녕하세요. 자재센터 자동발송 메일입니다.</p>
+        <p style="margin:0 0 16px;">${esc(when)} 택시 단말기 입출고 수량 및 이슈사항을 아래와 같이 전달 드립니다.</p>
+        <table cellpadding="0" cellspacing="0" role="presentation" style="border-collapse:collapse;width:100%;"><tr>
+          ${tile('입고', `${sumIn}대`, `T300 ${s.inTotal.T300} / T600 ${s.inTotal.T600}`)}
+          ${tile('출고', `${sumOut}대`, `T300 ${s.outTotal.T300} / T600 ${s.outTotal.T600}`)}
+          ${tile('패드 입고', o.pad === null ? '–' : `${o.pad}ea`, '전산 입고 기준')}
+        </tr></table>
+        ${table('입고', '택시대리점 → 택시수리센터', s.inLines, s.inTotal)}
+        ${table('출고', '택시센터 → 택시대리점', s.outLines, s.outTotal)}
+        ${remarks.length ? `
+        <div style="margin:22px 0 4px;padding:12px 16px;background:#FDF5F8;border-left:4px solid ${BRAND};border-radius:6px;">
+          <div style="font-size:12px;font-weight:700;color:${BRAND};margin-bottom:4px;">특이사항</div>
+          ${remarks.map(r => `<div style="font-size:13px;font-weight:700;color:${INK};">${esc(r)}</div>`).join('')}
+        </div>` : ''}
+        ${o.file ? `<p style="margin:16px 0 0;font-size:12px;color:#5A666F;">첨부: ${esc(o.file)} (일자·흐름 순 정리, 비고 포함)</p>` : ''}
+        <p style="margin:20px 0 0;">문의사항은 자재센터로 문의해 주시기 바랍니다.</p>
+        <p style="margin:0;">감사합니다.</p>
+        <p style="margin:10px 0 0;color:#5A666F;">자재센터 ${esc(o.sender)}</p>
+      </div>
+      <div style="padding:14px 28px 20px;border-top:1px solid #F1F1F0;margin-top:16px;">
+        <p style="margin:0;color:${MUTED};font-size:12px;">본 메일은 에이텍모빌리티 자재관리 시스템에서 자동 발송되었습니다.</p>
+      </div>
+    </div>
   </div>`
 }
