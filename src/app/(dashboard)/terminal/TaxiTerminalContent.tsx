@@ -11,13 +11,13 @@ import {
 } from '@/components/ui/select'
 import {
   Upload, Pencil, ChevronDown, ChevronRight, Wrench, PackageCheck,
-  Truck, PackageX, X, Ban, Send, Download,
+  Truck, PackageX, X, Ban, Send, Download, RotateCcw, Package,
 } from 'lucide-react'
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
 import TaxiAdminTab from './TaxiAdminTab'
 import { PerformanceTab, ConfirmTab } from './TaxiReportTabs'
-import HoldingsEditPanel from './TaxiHoldingsEdit'
+import { FixDialog, RestoreDialog, MaterialsDialog, type FixRow } from './TaxiHoldingsEdit'
 import {
   classifyTaxi, normalizeTrcnId, findTrcnIndex, countByDevice,
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
@@ -487,8 +487,8 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
   const [st, setSt] = useState<TaxiStatus | null>(null)
   const [drivers, setDrivers] = useState<{ id: string; name: string; full_name: string | null }[]>([])
   const [matRows, setMatRows] = useState<MatHolding[]>([])
-  const [editing, setEditing] = useState(false)
-  const [picked, setPicked] = useState<Set<string>>(new Set())   // 수정 모드에서 체크한 출고 기록 id
+  const [picked, setPicked] = useState<Set<string>>(new Set())   // 체크한 출고 기록 id
+  const [dlg, setDlg] = useState<{ kind: 'fix'; rows: FixRow[] } | { kind: 'restore' } | { kind: 'mats' } | null>(null)
   const [mats, setMats] = useState<Map<string, { item_name: string; qty: number }[]>>(new Map())   // 기사 이름 → 소모품
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
@@ -514,6 +514,7 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
     setLoading(false)
   }, [])
   useEffect(() => { load() }, [load])
+  const done = (m: string) => { setDlg(null); setMsg(m); load(true) }
 
   const today = kstToday()
   const rows = useMemo<HoldRow[]>(() => (st?.drivers ?? []).flatMap(g => g.items.map(i => ({
@@ -601,23 +602,36 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
             <Download size={13} strokeWidth={2} /> 엑셀
           </Button>
           <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={() => { setMsg(''); load() }}>새로고침</Button>
-          {perms.canWrite && (
-            <Button type="button" className={`h-8 text-[12px] gap-1 ${editing ? 'bg-[#2F3941] hover:bg-[#1C2126]' : 'bg-[#D60051] hover:bg-[#A3003D]'} text-white`}
-              aria-pressed={editing} onClick={() => { setEditing(e => !e); setPicked(new Set()) }}>
-              <Pencil size={13} strokeWidth={2} /> {editing ? '수정 끝' : '수정'}
-            </Button>
-          )}
         </div>
+        {perms.canWrite && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-[#F6F6F7] px-3 py-2">
+            <span className="text-[12px] text-[#2F3941] mr-auto">
+              <b>고치는 방법</b>: 단말기 줄 끝의 <b>고치기</b>를 누르세요. 여러 대는 왼쪽 칸을 체크하면 한 번에 고칠 수 있습니다.
+            </span>
+            <Button type="button" variant="outline" className="h-8 text-[12px] gap-1 bg-white" onClick={() => setDlg({ kind: 'restore' })}>
+              <RotateCcw size={13} strokeWidth={2} /> 목록에 없는 단말기 되돌리기
+            </Button>
+            <Button type="button" variant="outline" className="h-8 text-[12px] gap-1 bg-white" onClick={() => setDlg({ kind: 'mats' })}>
+              <Package size={13} strokeWidth={2} /> 소모품 수량 고치기
+            </Button>
+          </div>
+        )}
         {msg && <div role="status" className="text-[12px] font-semibold text-[#0C7A57]">{msg}</div>}
-        {editing && (
-          <HoldingsEditPanel selected={[...picked]} drivers={drivers} mats={matRows} label={label}
-            onDone={m => { setMsg(m); load(true) }} />
+        {picked.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border-2 border-[#D60051] bg-[#FDF5F8] px-3 py-2">
+            <b className="text-[12px] text-[#111111] mr-auto">{picked.size}대 선택됨</b>
+            <Button type="button" className="h-8 text-[12px] gap-1 bg-[#D60051] hover:bg-[#A3003D] text-white"
+              onClick={() => setDlg({ kind: 'fix', rows: rows.filter(r => picked.has(r.out_id)) })}>
+              <Pencil size={13} strokeWidth={2} /> 선택한 {picked.size}대 고치기
+            </Button>
+            <Button type="button" variant="outline" className="h-8 text-[12px] bg-white" onClick={() => setPicked(new Set())}>선택 해제</Button>
+          </div>
         )}
         <div className="overflow-x-auto rounded border border-[#E3E1DE] max-h-[60vh]">
           <table className="w-full text-[12px]">
             <thead className="sticky top-0 bg-[#F6F6F7] text-[#5A666F]">
               <tr>
-                {editing && (
+                {perms.canWrite && (
                   <th className="px-2 py-1.5 w-8">
                     <Checkbox aria-label="보이는 단말기 모두 선택" checked={sorted.length > 0 && sorted.every(r => picked.has(r.out_id))}
                       onCheckedChange={() => setPicked(p => sorted.every(r => p.has(r.out_id)) ? new Set() : new Set(sorted.map(r => r.out_id)))} />
@@ -629,14 +643,15 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
                 <SortTh label="출고일" field="out_date" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
                 <SortTh label="보유 일수" field="days" sortKey={sortKey} sortDir={sortDir} onSort={toggle}
                   className="px-2 py-1.5 text-right font-semibold" />
+                {perms.canWrite && <th className="px-2 py-1.5 w-20"><span className="sr-only">고치기</span></th>}
               </tr>
             </thead>
             <tbody>
               {sorted.length === 0 ? (
-                <tr><td colSpan={editing ? 6 : 5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
+                <tr><td colSpan={perms.canWrite ? 7 : 5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
               ) : sorted.map(r => (
                 <tr key={r.out_id} className={`border-t border-[#F1F1F0] ${picked.has(r.out_id) ? 'bg-[#FDF5F8]' : ''}`}>
-                  {editing && (
+                  {perms.canWrite && (
                     <td className="px-2 py-1.5">
                       <Checkbox aria-label={`${r.trcn_id} 선택`} checked={picked.has(r.out_id)}
                         onCheckedChange={() => setPicked(p => { const n = new Set(p); if (n.has(r.out_id)) n.delete(r.out_id); else n.add(r.out_id); return n })} />
@@ -647,6 +662,14 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
                   <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>
                   <td className="px-2 py-1.5 text-[#5A666F]">{r.out_date}</td>
                   <td data-guest-blur className={`px-2 py-1.5 text-right tabular-nums ${r.days >= LONG_HOLD_DAYS ? 'font-bold text-[#96620A]' : 'text-[#2F3941]'}`}>{r.days}일</td>
+                  {perms.canWrite && (
+                    <td className="px-2 py-1 text-right">
+                      <Button type="button" variant="outline" className="h-7 px-2 text-[11px] gap-1" aria-label={`${r.trcn_id} 고치기`}
+                        onClick={() => setDlg({ kind: 'fix', rows: [r] })}>
+                        <Pencil size={12} strokeWidth={2} /> 고치기
+                      </Button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -654,6 +677,10 @@ function DriverHoldingsTab({ perms }: { perms: Perms }) {
         </div>
         <div className="text-[11px] text-[#8A949C]">※ 보유 일수 = 기사에게 출고된 날부터 오늘까지. {LONG_HOLD_DAYS}일 이상은 주황색. 열 제목을 누르면 정렬됩니다.</div>
       </div>
+
+      {dlg?.kind === 'fix' && <FixDialog rows={dlg.rows} drivers={drivers} label={label} onClose={() => setDlg(null)} onDone={done} />}
+      {dlg?.kind === 'restore' && <RestoreDialog label={label} onClose={() => setDlg(null)} onDone={done} />}
+      {dlg?.kind === 'mats' && <MaterialsDialog drivers={drivers} mats={matRows} initialDriver={driver} label={label} onClose={() => setDlg(null)} onDone={done} />}
     </div>
   )
 }
