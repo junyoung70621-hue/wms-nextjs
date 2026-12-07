@@ -46,25 +46,28 @@ export async function POST(request: Request) {
   let parsed
   try { parsed = parseRows(aoa) } catch (e) { return bad((e as Error).message) }
   if (!parsed.rows.length) return bad('엑셀에 단말기 행이 없습니다')
-  const date = parsed.rows.map(r => r.at.slice(0, 10)).sort().at(-1) ?? ''
+  const date = parsed.rows.map(r => r.at.slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().at(-1)
+  if (!date) return bad('이동일자를 읽지 못했습니다')
 
   // 서울 = 기사 코스 대리점 목록(이름·별칭). 기사 앱 기록은 엑셀 날짜 기준 120일 안에서
   const db = getSupabaseAdmin()
-  const from = new Date(Date.parse(date || new Date().toISOString().slice(0, 10)) - 120 * 86400_000).toISOString().slice(0, 10)
-  type H = { kind: string; dealer_name: string; signed_at: string; terminals: { trcn_id: string; swap?: boolean }[] }
+  const from = new Date(Date.parse(date) - 120 * 86400_000).toISOString().slice(0, 10)
+  type H = { kind: string; dealer_name: string; handover_date: string; terminals: { trcn_id: string; swap?: boolean }[] }
   let dealers: { name: string; aliases: string[] | null }[], hs: H[]
   try {
     [dealers, hs] = await Promise.all([
       all<{ name: string; aliases: string[] | null }>((x, y) => db.from('taxi_dealers').select('name,aliases').range(x, y)),
-      all<H>((x, y) => db.from('taxi_handovers').select('kind,dealer_name,signed_at,terminals').neq('status', 'void')
+      all<H>((x, y) => db.from('taxi_handovers').select('kind,dealer_name,handover_date,terminals').neq('status', 'void')
         .gte('handover_date', from).order('signed_at').order('id').range(x, y)),
     ])
   } catch (e) { return bad((e as Error).message, 500) }
   const seoul = new Set(dealers.flatMap(d => [d.name, ...(d.aliases ?? [])]).map(nm))
+  // 대폐차: 엑셀 날짜 -30일 ~ +3일에 기사 앱으로 전달한 것만 (수리 돌고 다시 나간 같은 번호를 또 세지 않게)
+  const day = (n: number) => new Date(Date.parse(date) + n * 86400_000).toISOString().slice(0, 10)
   const pickupDealer = new Map<string, string>(), swaps = new Set<string>()
   for (const h of hs) for (const t of h.terminals ?? []) {
     if (h.kind === 'pickup') pickupDealer.set(t.trcn_id, h.dealer_name)   // signed_at 순 → 마지막 회수가 남음
-    else if (t.swap) swaps.add(t.trcn_id)
+    else if (t.swap && h.handover_date >= day(-30) && h.handover_date <= day(3)) swaps.add(t.trcn_id)
   }
   const s = summarize(parsed.rows, {
     isSeoul: d => seoul.has(nm(d)), pickupDealer, swaps,

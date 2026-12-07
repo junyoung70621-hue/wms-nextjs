@@ -13,7 +13,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
   const [file, setFile] = useState<File | null>(null)
   const [pad, setPad] = useState('')
   const [extra, setExtra] = useState('')
-  const [view, setView] = useState<{ html: string; rows: number; to: string[] } | null>(null)
+  const [view, setView] = useState<{ html: string; rows: number; to: string[]; summary: { localDealers: string[] } } | null>(null)
   const [busy, setBusy] = useState<'' | 'preview' | 'send'>('')
   const [ask, setAsk] = useState(false)
   const [err, setErr] = useState('')
@@ -76,6 +76,9 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
           {busy === 'preview' ? <Spin /> : <RefreshCw size={12} />} 패드·특이사항 반영
         </Button>
       </div>
+      {view && view.summary.localDealers.length > 0 && (
+        <p className="text-[12px] text-[#5A666F]">출고 <b>지방</b>으로 센 대리점: {view.summary.localDealers.join(', ')} <span className="text-[#8A949C]">(서울 대리점인데 여기 있으면 「기사·대리점」 탭에서 그 이름을 별칭으로 넣어 주세요)</span></p>
+      )}
       {err && <div role="alert" className="rounded-md bg-[#FDF5F8] px-3 py-2 text-[12px] text-[#D60051]">{err}</div>}
       {ask && view && <div role="alert" className="rounded-md bg-[#FCF5E9] px-3 py-2 text-[12px] text-[#8a6d00]">{view.to.join(', ')} 에게 이 내용과 정리한 엑셀(일자·흐름 순 + 비고)을 보냅니다. 아래 [네, 보냅니다]를 누르세요.</div>}
       <div className="min-h-40 overflow-x-auto rounded-md border border-[#E3E1DE] p-4" aria-busy={busy === 'preview'}>

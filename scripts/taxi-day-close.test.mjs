@@ -45,6 +45,8 @@ test('흐름 분류·정렬·입출고 표·특이사항', () => {
   assert.deepEqual(s.inTotal, { T300: 1, T600: 5 })
   assert.deepEqual(s.remarks, ["입고 단말기 중, '182150001', '180700005' 단말기 2대 택시지원팀 바로 전달 (요청건)"])
   assert.equal(s.date, '2026-12-04')
+  assert.equal(s.label, '2026-12-03 ~ 2026-12-04')
+  assert.deepEqual(s.localDealers, ['마산 제일공사'])
 
   const html = mailHtml(s, { pad: 8, extra: '<b>추가</b> 메모', sender: '김호석' })
   assert.match(html, /26년 12월 04일 택시 단말기 입출고/)
@@ -53,9 +55,12 @@ test('흐름 분류·정렬·입출고 표·특이사항', () => {
   assert.match(html, /&lt;b&gt;추가&lt;\/b&gt; 메모/)            // 직접 쓴 글은 그대로 글자로
 })
 
-test('비고 열이 없어도 읽힘, 다른 엑셀은 거절', () => {
+test('비고 열이 없어도 읽힘(빈 머리 17번째 열 = 비고), 다른 엑셀은 거절', () => {
   const { header, rows } = parseRows([H.slice(0, 16), row('2026-12-04 10:00:00', '180700001', T3, '택시센터', '택시대리점', '서울미터').slice(0, 16)])
+  assert.equal(header.length, 17)
   assert.equal(header.at(-1), '비고')
   assert.equal(rows[0].note, '')
+  const b = parseRows([[...H.slice(0, 16), '', '', ''], [...row('2026-12-04 10:00:00', '180700001', T3, '택시센터', '택시대리점', '서울미터').slice(0, 16), '해지', '', '']])
+  assert.deepEqual([b.header.length, b.header.at(-1), b.rows[0].note], [17, '비고', '해지'])
   assert.throws(() => parseRows([['a', 'b']]), /이동출고현황/)
 })
