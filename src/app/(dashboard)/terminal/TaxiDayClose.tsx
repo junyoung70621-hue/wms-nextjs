@@ -13,7 +13,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
   const [file, setFile] = useState<File | null>(null)
   const [pad, setPad] = useState('')
   const [extra, setExtra] = useState('')
-  const [view, setView] = useState<{ html: string; rows: number; to: string[]; summary: { localDealers: string[] } } | null>(null)
+  const [view, setView] = useState<{ html: string; rows: number; to: string[]; summary: { localDealers: string[]; unknownIn: number } } | null>(null)
   const [busy, setBusy] = useState<'' | 'preview' | 'send'>('')
   const [ask, setAsk] = useState(false)
   const [err, setErr] = useState('')
@@ -61,8 +61,8 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
       </div>
       <p className="text-[12px] text-[#5A666F] leading-relaxed">
         엑셀 맨 끝에 <b>비고</b> 열을 만들어 적으면 반영됩니다:{' '}
-        <b>해지</b>·<b>사용중</b> → 해지 단말기 / <b>예비품</b> → 예비품 불량 예상 / <b>대폐차</b> → 대폐차 / 그 밖의 글 → 특이사항(같은 글끼리 묶음).
-        기사 앱에서 대폐차로 넣은 번호와 회수한 대리점은 자동으로 반영됩니다.
+        <b>해지</b>·<b>사용중</b> → 해지 단말기 / <b>예비품</b> → 예비품 불량 예상 / <b>대폐차</b> → 대폐차 / <b>지방</b> → 지방 / 그 밖의 글 → 특이사항(같은 글끼리 묶음).
+        서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 나머지는 지방. 입고는 엑셀에 대리점이 없어 기사 앱 회수 기록의 대리점으로 나눕니다. 기사 앱 대폐차 번호도 자동 반영.
       </p>
       <label className="block space-y-1">
         <span className="block font-bold text-[#111111]">3. 특이사항 추가 <span className="font-normal text-[#8A949C]">(한 줄에 하나, 없으면 비움)</span></span>
@@ -77,7 +77,10 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
         </Button>
       </div>
       {view && view.summary.localDealers.length > 0 && (
-        <p className="text-[12px] text-[#5A666F]">출고 <b>지방</b>으로 센 대리점: {view.summary.localDealers.join(', ')} <span className="text-[#8A949C]">(서울 대리점인데 여기 있으면 「기사·대리점」 탭에서 그 이름을 별칭으로 넣어 주세요)</span></p>
+        <p className="text-[12px] text-[#5A666F]">출고 <b>지방</b>으로 센 대리점: {view.summary.localDealers.join(', ')} <span className="text-[#8A949C]">(A·B·C조 대리점인데 여기 있으면 이름 표기가 다른 것이니 「기사·대리점」 탭에서 별칭으로 넣어 주세요)</span></p>
+      )}
+      {view && view.summary.unknownIn > 0 && (
+        <p className="text-[12px] text-[#96620A]">입고 {view.summary.unknownIn}대는 기사 앱 회수 기록이 없어 대리점을 몰라 <b>대리점 불량(서울)</b>로 셌습니다. 지방이면 비고에 <b>지방</b>이라고 적어 주세요.</p>
       )}
       {err && <div role="alert" className="rounded-md bg-[#FDF5F8] px-3 py-2 text-[12px] text-[#D60051]">{err}</div>}
       {ask && view && <div role="alert" className="rounded-md bg-[#FCF5E9] px-3 py-2 text-[12px] text-[#8a6d00]">{view.to.join(', ')} 에게 이 내용과 정리한 엑셀(일자·흐름 순 + 비고)을 보냅니다. 아래 [네, 보냅니다]를 누르세요.</div>}

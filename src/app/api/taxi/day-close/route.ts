@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server'
 import ExcelJS from 'exceljs'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireTaxiUser } from '@/lib/taxiAuth'
-import { classifyTaxi } from '@/lib/taxiTracking'
 import { all } from '@/lib/taxiReport'
 import { sendMail } from '@/lib/email'
 import { parseRows, sortRows, summarize, mailHtml } from '@/lib/taxiDayClose'
@@ -49,19 +48,22 @@ export async function POST(request: Request) {
   const date = parsed.rows.map(r => r.at.slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().at(-1)
   if (!date) return bad('이동일자를 읽지 못했습니다')
 
-  // 서울 = 기사 코스 대리점 목록(이름·별칭). 기사 앱 기록은 엑셀 날짜 기준 120일 안에서
+  // 기사 앱 기록은 엑셀 날짜 기준 120일 안에서
   const db = getSupabaseAdmin()
   const from = new Date(Date.parse(date) - 120 * 86400_000).toISOString().slice(0, 10)
   type H = { kind: string; dealer_name: string; handover_date: string; terminals: { trcn_id: string; swap?: boolean }[] }
-  let dealers: { name: string; aliases: string[] | null }[], hs: H[]
+  let dealers: { id: string; name: string; aliases: string[] | null }[], course: { dealer_id: string }[], hs: H[]
   try {
-    [dealers, hs] = await Promise.all([
-      all<{ name: string; aliases: string[] | null }>((x, y) => db.from('taxi_dealers').select('name,aliases').range(x, y)),
+    [dealers, course, hs] = await Promise.all([
+      all<{ id: string; name: string; aliases: string[] | null }>((x, y) => db.from('taxi_dealers').select('id,name,aliases').range(x, y)),
+      all<{ dealer_id: string }>((x, y) => db.from('taxi_course_dealers').select('dealer_id').range(x, y)),
       all<H>((x, y) => db.from('taxi_handovers').select('kind,dealer_name,handover_date,terminals').neq('status', 'void')
         .gte('handover_date', from).order('signed_at').order('id').range(x, y)),
     ])
   } catch (e) { return bad((e as Error).message, 500) }
-  const seoul = new Set(dealers.flatMap(d => [d.name, ...(d.aliases ?? [])]).map(nm))
+  // 서울 = A·B·C조 코스에 든 대리점 (이름·별칭). 에스티에이파트너스는 lib 에서 따로. 나머지는 전부 지방
+  const inCourse = new Set(course.map(c => c.dealer_id))
+  const seoul = new Set(dealers.filter(d => inCourse.has(d.id)).flatMap(d => [d.name, ...(d.aliases ?? [])]).map(nm))
   // 대폐차: 엑셀 날짜 -30일 ~ +3일에 기사 앱으로 전달한 것만 (수리 돌고 다시 나간 같은 번호를 또 세지 않게)
   const day = (n: number) => new Date(Date.parse(date) + n * 86400_000).toISOString().slice(0, 10)
   const pickupDealer = new Map<string, string>(), swaps = new Set<string>()
@@ -71,7 +73,6 @@ export async function POST(request: Request) {
   }
   const s = summarize(parsed.rows, {
     isSeoul: d => seoul.has(nm(d)), pickupDealer, swaps,
-    isLocalNumber: t => classifyTaxi(t) === 'T600(지방)',
   })
   const html = mailHtml(s, { pad, extra, sender: a.user.name })
   const action = String(form?.get('action') ?? 'preview')

@@ -1,6 +1,7 @@
 // 택시 업무마감 — 고객사 전산 '이동출고현황' 엑셀 → 입고/출고 표 + 특이사항 메일. 순수 함수만 (DB·메일은 /api/taxi/day-close)
 //   흐름 순서: 대리점→수리센터(불량입고) → 수리센터→수리센터(양품화) → 수리센터→센터(수리완료) → 센터→대리점(출고) → 대리점→운수사(사용)
-//   비고(맨 끝 열, 직접 적음): 해지·사용중 → 해지 단말기 / 예비품 → 예비품 불량 예상 / 대폐차 → 대폐차 / 그 밖의 글 → 특이사항
+//   서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 그 밖의 대리점은 전부 지방 (입고는 엑셀에 대리점이 비어 기사 앱 회수 기록의 대리점)
+//   비고(맨 끝 열, 직접 적음): 해지·사용중 → 해지 단말기 / 예비품 → 예비품 불량 예상 / 대폐차 → 대폐차 / 지방 → 지방 / 그 밖의 글 → 특이사항
 
 export const STAGES = [
   ['택시대리점', '택시수리센터'], ['택시수리센터', '택시수리센터'], ['택시수리센터', '택시센터'],
@@ -10,14 +11,13 @@ const IN = 0, OUT = 3
 
 export interface MoveRow { cells: string[]; at: string; trcn: string; model: string; from: string; to: string; dealer: string; note: string; stage: number; i: number }
 export interface Ctx {
-  isSeoul: (dealer: string) => boolean          // 서울 영업소(기사 코스 대리점) 인가
+  isSeoul: (dealer: string) => boolean          // A·B·C조 코스 대리점인가 (에스티에이파트너스는 isSta 로 따로)
   pickupDealer: Map<string, string>             // 기사 앱 회수 기록: 단말기 → 대리점
-  isLocalNumber: (trcn: string) => boolean      // 회수 기록 없을 때: 지방 번호 대역
   swaps: Set<string>                            // 기사 앱 대폐차 번호
 }
 export type Line = { label: string; T300: number; T600: number; system: string }
 
-const KEY = /해지|사용중|예비품|대폐차/
+const KEY = /해지|사용중|예비품|대폐차|지방/
 export const isSta = (d: string) => /STA|에스티에이/i.test(d)
 const norm = (s: unknown) => String(s ?? '').trim()
 
@@ -59,14 +59,16 @@ export function summarize(rows: MoveRow[], c: Ctx) {
   const inLines = table(['대리점 불량', '예비품 불량 예상', '해지 단말기', '지방', '지방 (해지 단말기)'], '택시수리센터, 불량', r => {
     if (/예비품/.test(r.note)) return '예비품 불량 예상'
     const p = c.pickupDealer.get(r.trcn)
-    const local = p ? !c.isSeoul(p) : c.isLocalNumber(r.trcn)
+    const local = /지방/.test(r.note) || (!!p && !isSta(p) && !c.isSeoul(p))   // 대리점을 모르면 서울(대리점 불량)
     const term = /해지|사용중/.test(r.note)
     return local ? (term ? '지방 (해지 단말기)' : '지방') : term ? '해지 단말기' : '대리점 불량'
   }, ins)
   const outLines = table(['대리점 분배', '대폐차', '지방', '에스티에이파트너스'], '택시대리점, 양품', r =>
-    isSta(r.dealer) ? '에스티에이파트너스' : c.swaps.has(r.trcn) || /대폐차/.test(r.note) ? '대폐차' : c.isSeoul(r.dealer) ? '대리점 분배' : '지방', outs)
+    isSta(r.dealer) ? '에스티에이파트너스' : c.swaps.has(r.trcn) || /대폐차/.test(r.note) ? '대폐차' : c.isSeoul(r.dealer) && !/지방/.test(r.note) ? '대리점 분배' : '지방', outs)
   // 출고 지방으로 센 대리점 (이름 표기가 달라 잘못 들어간 서울 대리점을 미리보기에서 보이게)
   const localDealers = [...new Set(outs.filter(r => !isSta(r.dealer) && !c.isSeoul(r.dealer)).map(r => r.dealer || '(대리점 없음)'))]
+  // 입고인데 기사 앱 회수 기록이 없어 대리점을 모르는 것 (서울로 셈. 지방이면 비고에 '지방')
+  const unknownIn = ins.filter(r => !c.pickupDealer.has(r.trcn) && !/지방/.test(r.note)).length
 
   // 특이사항: 키워드가 아닌 비고 → 같은 글끼리 묶어 한 줄
   const groups = new Map<string, { pre: string; note: string; ids: string[] }>()
@@ -82,7 +84,7 @@ export function summarize(rows: MoveRow[], c: Ctx) {
   const days = [...new Set(rows.map(r => r.at.slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
   const date = days.at(-1) ?? ''
   const label = days.length > 1 ? `${days[0]} ~ ${date}` : date     // 여러 날이 든 파일이면 표 머리에 기간
-  return { date, label, inLines, outLines, inTotal: total(inLines), outTotal: total(outLines), remarks, localDealers }
+  return { date, label, inLines, outLines, inTotal: total(inLines), outTotal: total(outLines), remarks, localDealers, unknownIn }
 }
 export type DaySummary = ReturnType<typeof summarize>
 
