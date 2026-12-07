@@ -27,7 +27,7 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : '처리하지 
 const Spin = () => <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
 const selCls = 'h-9 w-full rounded-md border border-[#E3E1DE] bg-white px-2 text-[13px] text-[#111111]'
 
-function Modal({ title, icon, onClose, children, footer }: { title: string; icon: ReactNode; onClose: () => void; children: ReactNode; footer: ReactNode }) {
+export function Modal({ title, icon, onClose, children, footer, wide }: { title: string; icon: ReactNode; onClose: () => void; children: ReactNode; footer: ReactNode; wide?: boolean }) {
   const id = useId()
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -35,7 +35,7 @@ function Modal({ title, icon, onClose, children, footer }: { title: string; icon
   }, [onClose])
   return (
     <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-4 overflow-y-auto" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-labelledby={id} className="bg-white rounded-lg w-[480px] max-w-full my-8" onClick={e => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-labelledby={id} className={`bg-white rounded-lg ${wide ? 'w-[1040px]' : 'w-[480px]'} max-w-full my-8`} onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#E3E1DE]">
           <h2 id={id} className="text-[14px] font-bold text-[#111111] flex items-center gap-1.5">{icon} {title}</h2>
           <button type="button" onClick={onClose} aria-label="닫기" className="p-1 rounded text-[#5A666F] hover:bg-[#F1F1F0]"><X size={16} /></button>

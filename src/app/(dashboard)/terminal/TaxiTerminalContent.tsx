@@ -11,13 +11,14 @@ import {
 } from '@/components/ui/select'
 import {
   Upload, Pencil, ChevronDown, ChevronRight, Wrench, PackageCheck,
-  Truck, PackageX, X, Ban, Send, Download, RotateCcw, Package,
+  Truck, PackageX, X, Ban, Send, Download, RotateCcw, Package, Mail,
 } from 'lucide-react'
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
 import TaxiAdminTab from './TaxiAdminTab'
 import { PerformanceTab, ConfirmTab } from './TaxiReportTabs'
 import { FixDialog, RestoreDialog, MaterialsDialog, type FixRow } from './TaxiHoldingsEdit'
+import { DayCloseDialog } from './TaxiDayClose'
 import {
   classifyTaxi, normalizeTrcnId, findTrcnIndex, countByDevice,
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
@@ -330,6 +331,7 @@ function StatusTab({ perms }: { perms: Perms }) {
   const [deliverGroup, setDeliverGroup] = useState<DriverGroup | null>(null)
   const [uploadDir, setUploadDir] = useState<'in' | 'out' | null>(null)
   const [dealerOpen, setDealerOpen] = useState(false)
+  const [closeOpen, setCloseOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true); setMsg('')
@@ -384,6 +386,10 @@ function StatusTab({ perms }: { perms: Perms }) {
             <Button type="button" className="h-8 text-[12px] gap-1.5 bg-[#2F3941] hover:bg-[#1C2126] text-white"
                     disabled={!st.drivers.length} onClick={() => setDealerOpen(true)}>
               <Send size={14} strokeWidth={2} /> 대리점 배송
+            </Button>
+            <Button type="button" variant="outline" className="h-8 text-[12px] gap-1.5 border-[#D60051] text-[#D60051] hover:bg-[#FDF5F8]"
+                    onClick={() => setCloseOpen(true)}>
+              <Mail size={14} strokeWidth={2} /> 업무마감
             </Button>
           </>
         )}
@@ -463,6 +469,10 @@ function StatusTab({ perms }: { perms: Perms }) {
       {dealerOpen && (
         <DeliveryModal mode="dealer" groups={st.drivers} onClose={() => setDealerOpen(false)}
           onDone={(m) => { setDealerOpen(false); load().then(() => setMsg(m)) }} />
+      )}
+
+      {closeOpen && (
+        <DayCloseDialog onClose={() => setCloseOpen(false)} onDone={m => { setCloseOpen(false); setMsg(m) }} />
       )}
 
       {storeOpen && (

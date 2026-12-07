@@ -11,7 +11,7 @@ const DEVICES = ['T600', 'T600(지방)', 'T300']
 
 type Page<T> = PromiseLike<{ data: T[] | null; error: { message: string } | null }>
 /** Supabase 는 한 번에 1000줄까지만 줌 → 끝까지 나눠 받기 */
-async function all<T>(page: (a: number, b: number) => Page<T>): Promise<T[]> {
+export async function all<T>(page: (a: number, b: number) => Page<T>): Promise<T[]> {
   const out: T[] = []
   for (let a = 0; ; a += 1000) {
     const { data, error } = await page(a, a + 999)
