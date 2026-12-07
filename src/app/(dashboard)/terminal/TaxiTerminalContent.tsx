@@ -17,6 +17,7 @@ import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
 import TaxiAdminTab from './TaxiAdminTab'
 import { PerformanceTab, ConfirmTab } from './TaxiReportTabs'
+import HoldingsEditPanel from './TaxiHoldingsEdit'
 import {
   classifyTaxi, normalizeTrcnId, findTrcnIndex, countByDevice,
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
@@ -246,7 +247,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         </TabsList>
 
         <TabsContent value="status" className="mt-4"><StatusTab perms={perms} /></TabsContent>
-        <TabsContent value="drivers" className="mt-4"><DriverHoldingsTab /></TabsContent>
+        <TabsContent value="drivers" className="mt-4"><DriverHoldingsTab perms={perms} /></TabsContent>
         <TabsContent value="monthly" className="mt-4"><MonthlyTab /></TabsContent>
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
@@ -482,8 +483,12 @@ const ALL_DEVICES = '기종 전체'
 type HoldRow = { out_id: string; driver: string; trcn_id: string; device_type: string; out_date: string; days: number }
 type MatHolding = { driver_id: string; item_name: string; qty: number }
 
-function DriverHoldingsTab() {
+function DriverHoldingsTab({ perms }: { perms: Perms }) {
   const [st, setSt] = useState<TaxiStatus | null>(null)
+  const [drivers, setDrivers] = useState<{ id: string; name: string; full_name: string | null }[]>([])
+  const [matRows, setMatRows] = useState<MatHolding[]>([])
+  const [editing, setEditing] = useState(false)
+  const [picked, setPicked] = useState<Set<string>>(new Set())   // 수정 모드에서 체크한 출고 기록 id
   const [mats, setMats] = useState<Map<string, { item_name: string; qty: number }[]>>(new Map())   // 기사 이름 → 소모품
   const [loading, setLoading] = useState(true)
   const [msg, setMsg] = useState('')
@@ -492,12 +497,13 @@ function DriverHoldingsTab() {
   const [q, setQ] = useState('')
   const label = useDriverLabel()
 
-  const load = useCallback(async () => {
-    setLoading(true); setMsg('')
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true)
     const get = (u: string) => fetch(u).then(r => r.json()).catch(() => ({}))
     const [s, dr, m] = await Promise.all([get('/api/taxi/status'), get('/api/taxi/drivers'), get('/api/taxi/materials')])
     if (s.error || !s.drivers) { setMsg(s.error ?? '데이터를 불러오지 못했습니다.'); setSt(null) } else setSt(s)
     // 소모품 원장은 기사 id 기준, 단말기 출고는 기사 이름 기준 → 이름으로 맞춤 (못 받으면 소모품만 생략)
+    setDrivers(dr.data ?? []); setMatRows(m.holdings ?? []); setPicked(new Set())
     const nameById = new Map<string, string>(((dr.data ?? []) as { id: string; name: string }[]).map(d => [d.id, d.name]))
     const byName = new Map<string, { item_name: string; qty: number }[]>()
     for (const h of (m.holdings ?? []) as MatHolding[]) {
@@ -594,12 +600,29 @@ function DriverHoldingsTab() {
           <Button type="button" variant="outline" className="h-8 text-[12px] gap-1" disabled={!sorted.length} onClick={downloadExcel}>
             <Download size={13} strokeWidth={2} /> 엑셀
           </Button>
-          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={load}>새로고침</Button>
+          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={() => { setMsg(''); load() }}>새로고침</Button>
+          {perms.canWrite && (
+            <Button type="button" className={`h-8 text-[12px] gap-1 ${editing ? 'bg-[#2F3941] hover:bg-[#1C2126]' : 'bg-[#D60051] hover:bg-[#A3003D]'} text-white`}
+              aria-pressed={editing} onClick={() => { setEditing(e => !e); setPicked(new Set()) }}>
+              <Pencil size={13} strokeWidth={2} /> {editing ? '수정 끝' : '수정'}
+            </Button>
+          )}
         </div>
+        {msg && <div role="status" className="text-[12px] font-semibold text-[#0C7A57]">{msg}</div>}
+        {editing && (
+          <HoldingsEditPanel selected={[...picked]} drivers={drivers} mats={matRows} label={label}
+            onDone={m => { setMsg(m); load(true) }} />
+        )}
         <div className="overflow-x-auto rounded border border-[#E3E1DE] max-h-[60vh]">
           <table className="w-full text-[12px]">
             <thead className="sticky top-0 bg-[#F6F6F7] text-[#5A666F]">
               <tr>
+                {editing && (
+                  <th className="px-2 py-1.5 w-8">
+                    <Checkbox aria-label="보이는 단말기 모두 선택" checked={sorted.length > 0 && sorted.every(r => picked.has(r.out_id))}
+                      onCheckedChange={() => setPicked(p => sorted.every(r => p.has(r.out_id)) ? new Set() : new Set(sorted.map(r => r.out_id)))} />
+                  </th>
+                )}
                 <SortTh label="기사" field="driver" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
                 <SortTh label="TRCN_ID" field="trcn_id" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
                 <SortTh label="기종" field="device_type" sortKey={sortKey} sortDir={sortDir} onSort={toggle} />
@@ -610,9 +633,15 @@ function DriverHoldingsTab() {
             </thead>
             <tbody>
               {sorted.length === 0 ? (
-                <tr><td colSpan={5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
+                <tr><td colSpan={editing ? 6 : 5} className="px-2 py-4 text-center text-[#8A949C]">{total ? '조건에 맞는 단말기 없음' : '기사 보유 재고 없음'}</td></tr>
               ) : sorted.map(r => (
-                <tr key={r.out_id} className="border-t border-[#F1F1F0]">
+                <tr key={r.out_id} className={`border-t border-[#F1F1F0] ${picked.has(r.out_id) ? 'bg-[#FDF5F8]' : ''}`}>
+                  {editing && (
+                    <td className="px-2 py-1.5">
+                      <Checkbox aria-label={`${r.trcn_id} 선택`} checked={picked.has(r.out_id)}
+                        onCheckedChange={() => setPicked(p => { const n = new Set(p); if (n.has(r.out_id)) n.delete(r.out_id); else n.add(r.out_id); return n })} />
+                    </td>
+                  )}
                   <td data-guest-blur className="px-2 py-1.5 text-[#111111]">{label(r.driver)}</td>
                   <td data-guest-blur className="px-2 py-1.5 font-mono text-[#2F3941]">{r.trcn_id}</td>
                   <td className="px-2 py-1.5 text-[#111111]">{r.device_type}</td>

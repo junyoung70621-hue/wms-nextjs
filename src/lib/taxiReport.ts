@@ -4,6 +4,7 @@
 import { createHmac } from 'node:crypto'
 import ExcelJS from 'exceljs'
 import { getSupabaseAdmin } from './supabaseAdmin'
+import { isRemovalRow } from './taxiHoldings'
 
 export const DRIVER_ORIGIN = process.env.TAXI_DRIVER_ORIGIN || 'https://atec-taxidriver.vercel.app'
 const DEVICES = ['T600', 'T600(지방)', 'T300']
@@ -20,18 +21,19 @@ async function all<T>(page: (a: number, b: number) => Page<T>): Promise<T[]> {
   }
 }
 
-export interface PerfTerminal { delivery_date: string; driver_name: string; dealer_name: string | null; device_type: string; trcn_id: string; handover_id: string | null }
+export interface PerfTerminal { delivery_date: string; driver_name: string; dealer_name: string | null; device_type: string; trcn_id: string; handover_id: string | null; notes: string | null }
 export interface PerfHandover { handover_date: string; driver_name: string; dealer_name: string; materials: { item: string; qty: number }[]; replacements: { device_type: string; qty: number }[] | null }
 
 export async function loadPerformance(from: string, to: string) {
   const db = getSupabaseAdmin()
   const [terminals, handovers] = await Promise.all([
-    all<PerfTerminal>((a, b) => db.from('taxi_deliveries').select('delivery_date,driver_name,dealer_name,device_type,trcn_id,handover_id')
+    all<PerfTerminal>((a, b) => db.from('taxi_deliveries').select('delivery_date,driver_name,dealer_name,device_type,trcn_id,handover_id,notes')
       .gte('delivery_date', from).lte('delivery_date', to).order('delivery_date').order('id').range(a, b)),
     all<PerfHandover>((a, b) => db.from('taxi_handovers').select('handover_date,driver_name,dealer_name,materials,replacements')
       .eq('kind', 'delivery').neq('status', 'void').gte('handover_date', from).lte('handover_date', to).order('signed_at').order('id').range(a, b)),
   ])
-  return { terminals, handovers }
+  // '보유에서 빼기' 기록은 배송이 아님 → 청구 제외 (notes 가 대부분 null 이라 DB 필터 대신 여기서)
+  return { terminals: terminals.filter(t => !isRemovalRow(t)), handovers }
 }
 
 const swapsOf = (h: PerfHandover) => (h.replacements ?? []).filter(r => r.device_type === 'T300').reduce((s, r) => s + r.qty, 0)
