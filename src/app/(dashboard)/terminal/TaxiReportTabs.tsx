@@ -32,7 +32,7 @@ function Loading({ text = '불러오는 중…' }: { text?: string }) {
 }
 
 // ── 실적자료 ──────────────────────────────────────────────────────────────────
-interface Summary { from: string; to: string; total: number; devices: Record<string, number>; swaps: number; materials: { item: string; qty: number }[]; dealers: number }
+interface Summary { from: string; to: string; total: number; devices: Record<string, number>; swaps: Record<string, number>; materials: { item: string; qty: number }[]; dealers: number }
 
 export function PerformanceTab() {
   const [month, setMonth] = useState(currentMonth)
@@ -87,7 +87,7 @@ export function PerformanceTab() {
               <span key={k} className="px-2 py-0.5 rounded bg-[#F1F1F0] text-[11px] text-[#2F3941]">{k} <b data-guest-blur className="text-[#D60051]">{v}</b></span>
             ))}
             <span className="px-2 py-0.5 rounded bg-[#F1F1F0] text-[11px] text-[#2F3941]">단말기 합계 <b className="text-[#D60051]">{sum.total}</b></span>
-            {sum.swaps > 0 && <span className="px-2 py-0.5 rounded bg-[#F1F1F0] text-[11px] text-[#2F3941]">대폐차(T300) <b className="text-[#D60051]">{sum.swaps}</b></span>}
+            {Object.entries(sum.swaps).filter(([, n]) => n > 0).map(([k, n]) => <span key={k} className="px-2 py-0.5 rounded bg-[#F1F1F0] text-[11px] text-[#2F3941]">대폐차({k}) <b className="text-[#D60051]">{n}</b></span>)}
           </div>
           {sum.materials.length > 0 ? (
             <div className="overflow-x-auto rounded border border-[#E3E1DE]">

@@ -36,7 +36,9 @@ export async function loadPerformance(from: string, to: string) {
   return { terminals: terminals.filter(t => !isRemovalRow(t)), handovers }
 }
 
-const swapsOf = (h: PerfHandover) => (h.replacements ?? []).filter(r => r.device_type === 'T300').reduce((s, r) => s + r.qty, 0)
+// 대폐차 기종별 (T300·T600, 지방 T600 은 T600)
+const SWAPS = ['T300', 'T600'] as const
+const swapsOf = (h: PerfHandover, dev: string) => (h.replacements ?? []).filter(r => r.device_type.startsWith(dev)).reduce((s, r) => s + r.qty, 0)
 
 /** 화면용 합계 */
 export function summarize({ terminals, handovers }: Awaited<ReturnType<typeof loadPerformance>>) {
@@ -45,7 +47,7 @@ export function summarize({ terminals, handovers }: Awaited<ReturnType<typeof lo
   const mats = new Map<string, number>()
   for (const h of handovers) for (const m of h.materials) mats.set(m.item, (mats.get(m.item) ?? 0) + m.qty)
   return {
-    total: terminals.length, devices, swaps: handovers.reduce((s, h) => s + swapsOf(h), 0),
+    total: terminals.length, devices, swaps: Object.fromEntries(SWAPS.map(k => [k, handovers.reduce((s, h) => s + swapsOf(h, k), 0)])) as Record<string, number>,
     materials: [...mats].map(([item, qty]) => ({ item, qty })),
     dealers: new Set([...terminals.map(t => t.dealer_name ?? ''), ...handovers.map(h => h.dealer_name)].filter(Boolean)).size,
   }
@@ -73,9 +75,9 @@ export async function performanceXlsx(from: string, to: string, d: Awaited<Retur
   for (const t of d.terminals) add(t.dealer_name ?? '(대리점 없음)', t.device_type, 1)
   for (const h of d.handovers) {
     for (const m of h.materials) add(h.dealer_name, m.item, m.qty)
-    if (swapsOf(h)) add(h.dealer_name, '대폐차(T300)', swapsOf(h))
+    for (const k of SWAPS) if (swapsOf(h, k)) add(h.dealer_name, `대폐차(${k})`, swapsOf(h, k))
   }
-  const keys = [...devices, '단말기 합계', '대폐차(T300)', ...items]
+  const keys = [...devices, '단말기 합계', ...SWAPS.map(k => `대폐차(${k})`), ...items]
   const sum = wb.addWorksheet('요약')
   sum.addRow([`택시 단말기 실적자료  ${from} ~ ${to}`]).font = { ...font, bold: true, size: 13 }
   sum.addRow([])
@@ -98,7 +100,7 @@ export async function performanceXlsx(from: string, to: string, d: Awaited<Retur
   head(m, [{ h: '전달일', w: 12 }, { h: '기사', w: 10 }, { h: '대리점', w: 20 }, { h: '품목', w: 22 }, { h: '수량', w: 8 }])
   for (const h of d.handovers) {
     for (const x of h.materials) m.addRow([h.handover_date, h.driver_name, h.dealer_name, x.item, x.qty]).font = font
-    if (swapsOf(h)) m.addRow([h.handover_date, h.driver_name, h.dealer_name, '대폐차(T300)', swapsOf(h)]).font = font
+    for (const k of SWAPS) if (swapsOf(h, k)) m.addRow([h.handover_date, h.driver_name, h.dealer_name, `대폐차(${k})`, swapsOf(h, k)]).font = font
   }
   return Buffer.from(await wb.xlsx.writeBuffer())
 }
