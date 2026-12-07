@@ -29,7 +29,7 @@ export async function loadPerformance(from: string, to: string) {
     all<PerfTerminal>((a, b) => db.from('taxi_deliveries').select('delivery_date,driver_name,dealer_name,device_type,trcn_id,handover_id')
       .gte('delivery_date', from).lte('delivery_date', to).order('delivery_date').order('id').range(a, b)),
     all<PerfHandover>((a, b) => db.from('taxi_handovers').select('handover_date,driver_name,dealer_name,materials,replacements')
-      .eq('kind', 'delivery').gte('handover_date', from).lte('handover_date', to).order('signed_at').order('id').range(a, b)),
+      .eq('kind', 'delivery').neq('status', 'void').gte('handover_date', from).lte('handover_date', to).order('signed_at').order('id').range(a, b)),
   ])
   return { terminals, handovers }
 }

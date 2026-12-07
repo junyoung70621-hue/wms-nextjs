@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   }
   // ponytail: 한 번에 2000건까지 (기간을 좁히면 됨). 더 필요하면 나눠 받기
   const { data, error } = await getSupabaseAdmin().from('taxi_handovers').select(HANDOVER_SELECT)
-    .gte('handover_date', from).lte('handover_date', to).order('signed_at', { ascending: false }).limit(2000)
+    .neq('status', 'void').gte('handover_date', from).lte('handover_date', to).order('signed_at', { ascending: false }).limit(2000)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   return NextResponse.json({ data: data ?? [] })
 }
