@@ -728,6 +728,15 @@ function InventoryTab({ user, center, onCenterChange }: {
   // 수량 0 = 이 박스에서는 빼지 않음 (같은 자재가 여러 박스에 있을 때) → 처리 대상에서 제외
   const actItems = useMemo(() => data.filter(r => selected.has(r.id) && (stockQties[r.id] ?? 1) > 0), [data, selected, stockQties])
 
+  // 현황표 카드 인쇄 (새 탭): 선택 자재 > 필터·검색 결과 > 센터 전체
+  // ponytail: ids를 URL로 넘김 — 수천 개면 URL이 길어짐, 그때는 POST/세션 저장으로
+  function printCards() {
+    const filtering = filterLarge !== '전체' || filterMid !== '전체' || filterSmall !== '전체' || !!search.trim() || kpiFilter !== 'all'
+    const ids = selected.size ? [...selected] : filtering ? filtered.flatMap(g => g.boxes.map(b => b.id)) : []
+    if (filtering && !ids.length) return
+    window.open(`/status-cards?center=${encodeURIComponent(center)}${ids.length ? `&ids=${ids.join(',')}` : ''}`, '_blank', 'noopener')
+  }
+
   function openAction(mode: 'in'|'out'|'use'|'transfer') {
     setActionMode(mode); setStockMsg(''); setStockReason(''); setActDest(''); setStockQties({})
   }
@@ -801,6 +810,12 @@ function InventoryTab({ user, center, onCenterChange }: {
           <Button variant="outline" onClick={() => fetchData(center)} disabled={loading} className="text-[12px]">
             {loading ? '...' : '🔄'}
           </Button>
+          {!isBrowse && (
+            <Button variant="outline" onClick={printCards} disabled={loading} className="text-[12px]"
+              title="선택한 자재 → 그 자재만, 필터/검색 중 → 보이는 자재만, 아니면 센터 전체">
+              현황표 인쇄{selected.size ? ` (${selected.size})` : ''}
+            </Button>
+          )}
           {canAddItem && (
             <Button onClick={() => setShowAdd(true)}
               className="bg-[#D60051] hover:bg-[#A3003D] text-white text-[12px]">
