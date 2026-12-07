@@ -1,7 +1,7 @@
 // 실행: node --test scripts/taxi-day-close.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parseRows, sortRows, summarize, mailHtml } from '../src/lib/taxiDayClose.ts'
+import { parseRows, sortRows, summarize, mailHtml, manualRows } from '../src/lib/taxiDayClose.ts'
 
 const H = ['No', '구분', '이동일자', '순번', '수불구분', '단말기ID', '상태', '장비구분', '장비모델명', '이동전 창고', '이동후 창고', 'AS대리점', '차량번호', '입고확정일자', '확인자', '출고자', '비고']
 const row = (at, id, model, from, to, dealer = '', note = '') => ['1', '확정', at, '1', '', id, '', '표준형단말기', model, from, to, dealer, '', '', '', '', note]
@@ -55,6 +55,23 @@ test('흐름 분류·정렬·입출고 표·특이사항', () => {
   assert.match(html, /문의사항은 자재센터로 문의해 주시기 바랍니다/)
   assert.match(html, /자재센터 김호석/)
   assert.match(html, /&lt;b&gt;추가&lt;\/b&gt; 메모/)            // 직접 쓴 글은 그대로 글자로
+})
+
+test('수기 입고(사용중이라 전산 이동 안 됨): 따로 줄 + 특이사항 + 첨부 행', () => {
+  const { header, rows } = parseRows([H, row('2026-12-04 19:00:00', '182150001', T6, '택시대리점', '택시수리센터')])
+  const extra = manualRows(header, [{ trcn: '180700009', model: 'T300' }, { trcn: '182100300', model: 'T600' }], '2026-12-04', rows.length)
+  assert.equal(extra[0].cells[header.indexOf('비고')], '전산 미이동 (사용중) — 수기 입력')
+  assert.equal(extra[0].cells[header.indexOf('이동전 창고')], '택시운수사')
+  const s = summarize([...rows, ...extra], { isSeoul: d => d === '서울미터', pickupDealer: new Map([['182100300', '수원제일미터']]), swaps: new Set() })
+  const get = l => s.inLines.find(x => x.label === l)
+  assert.equal(get('사용중 (전산 미이동)').T300, 1)
+  assert.equal(get('지방 사용중 (전산 미이동)').T600, 1)
+  assert.equal(get('사용중 (전산 미이동)').system, '택시운수사, 사용중')
+  assert.deepEqual(s.inTotal, { T300: 1, T600: 2 })
+  assert.match(s.remarks[0], /'180700009', '182100300' 단말기 2대 전산상 사용중으로 이동 처리 불가/)
+  assert.equal(s.unknownIn, 1)                               // 수기 입고는 대리점 모름 경고에서 뺌
+  const none = summarize(rows, { isSeoul: () => true, pickupDealer: new Map(), swaps: new Set() })
+  assert.equal(none.inLines.some(l => /전산 미이동/.test(l.label)), false)   // 없으면 줄도 없음
 })
 
 test('비고 열이 없어도 읽힘(빈 머리 17번째 열 = 비고), 다른 엑셀은 거절', () => {

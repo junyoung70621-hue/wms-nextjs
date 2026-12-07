@@ -2,6 +2,7 @@
 //   흐름 순서: 대리점→수리센터(불량입고) → 수리센터→수리센터(양품화) → 수리센터→센터(수리완료) → 센터→대리점(출고) → 대리점→운수사(사용)
 //   서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 그 밖의 대리점은 전부 지방 (입고는 엑셀에 대리점이 비어 기사 앱 회수 기록의 대리점)
 //   비고(맨 끝 열, 직접 적음): 해지·사용중 → 해지 단말기 / 예비품 → 예비품 불량 예상 / 대폐차 → 대폐차 / 지방 → 지방 / 그 밖의 글 → 특이사항
+//   수기 입고(manualRows): 실물은 들어왔지만 전산상 사용중이라 이동 처리가 안 돼 엑셀에 없는 단말기 → 입고 '사용중 (전산 미이동)' 줄
 
 export const STAGES = [
   ['택시대리점', '택시수리센터'], ['택시수리센터', '택시수리센터'], ['택시수리센터', '택시센터'],
@@ -9,7 +10,7 @@ export const STAGES = [
 ] as const
 const IN = 0, OUT = 3
 
-export interface MoveRow { cells: string[]; at: string; trcn: string; model: string; from: string; to: string; dealer: string; note: string; stage: number; i: number }
+export interface MoveRow { cells: string[]; at: string; trcn: string; model: string; from: string; to: string; dealer: string; note: string; stage: number; i: number; manual?: boolean }
 export interface Ctx {
   isSeoul: (dealer: string) => boolean          // A·B·C조 코스 대리점인가 (에스티에이파트너스는 isSta 로 따로)
   pickupDealer: Map<string, string>             // 기사 앱 회수 기록: 단말기 → 대리점
@@ -43,6 +44,19 @@ export function parseRows(aoa: unknown[][]): { header: string[]; rows: MoveRow[]
   return { header, rows }
 }
 
+/** 수기 입고 행 (엑셀 양식 그대로, 첨부에도 들어감). model 은 번호로 분류한 기종 */
+export function manualRows(header: string[], items: { trcn: string; model: string }[], date: string, start: number): MoveRow[] {
+  const col = (n: string) => header.findIndex(x => x.replace(/\s/g, '') === n.replace(/\s/g, ''))
+  const note = '전산 미이동 (사용중) — 수기 입력'
+  return items.map(({ trcn, model }, k) => {
+    const cells = header.map(() => '')
+    const put = (n: string, v: string) => { const c = col(n); if (c >= 0) cells[c] = v }
+    put('구분', '수기'); put('이동일자', date); put('단말기ID', trcn); put('장비모델명', model)
+    put('이동전 창고', '택시운수사'); put('이동후 창고', '택시수리센터'); put('비고', note)
+    return { cells, at: date, trcn, model, from: '택시운수사', to: '택시수리센터', dealer: '', note, stage: IN, i: start + k, manual: true }
+  })
+}
+
 /** 일자 → 흐름 순서 → 시각 → 원래 순서 */
 export const sortRows = (rows: MoveRow[]) => [...rows].sort((a, b) =>
   a.at.slice(0, 10).localeCompare(b.at.slice(0, 10)) || a.stage - b.stage || a.at.localeCompare(b.at) || a.i - b.i)
@@ -51,24 +65,25 @@ const dev = (r: MoveRow): 'T300' | 'T600' | null => /T300/i.test(r.model) ? 'T30
 
 export function summarize(rows: MoveRow[], c: Ctx) {
   const table = (labels: string[], system: string, pick: (r: MoveRow) => string, src: MoveRow[]) => {
-    const lines: Line[] = labels.map(label => ({ label, T300: 0, T600: 0, system }))
+    const lines: Line[] = labels.map(label => ({ label, T300: 0, T600: 0, system: /전산 미이동/.test(label) ? '택시운수사, 사용중' : system }))
     for (const r of src) { const d = dev(r); if (d) lines.find(l => l.label === pick(r))![d]++ }
     return lines
   }
   const ins = rows.filter(r => r.stage === IN), outs = rows.filter(r => r.stage === OUT)
-  const inLines = table(['대리점 불량', '예비품 불량 예상', '해지 단말기', '지방', '지방 (해지 단말기)'], '택시수리센터, 불량', r => {
-    if (/예비품/.test(r.note)) return '예비품 불량 예상'
+  const inLines = table(['대리점 불량', '예비품 불량 예상', '해지 단말기', '사용중 (전산 미이동)', '지방', '지방 (해지 단말기)', '지방 사용중 (전산 미이동)'], '택시수리센터, 불량', r => {
     const p = c.pickupDealer.get(r.trcn)
     const local = /지방/.test(r.note) || (!!p && !isSta(p) && !c.isSeoul(p))   // 대리점을 모르면 서울(대리점 불량)
+    if (r.manual) return local ? '지방 사용중 (전산 미이동)' : '사용중 (전산 미이동)'
+    if (/예비품/.test(r.note)) return '예비품 불량 예상'
     const term = /해지|사용중/.test(r.note)
     return local ? (term ? '지방 (해지 단말기)' : '지방') : term ? '해지 단말기' : '대리점 불량'
-  }, ins)
+  }, ins).filter(l => !/전산 미이동/.test(l.label) || l.T300 + l.T600 > 0)   // 수기 입고 줄은 있을 때만
   const outLines = table(['대리점 분배', '대폐차', '지방', '에스티에이파트너스'], '택시대리점, 양품', r =>
     isSta(r.dealer) ? '에스티에이파트너스' : c.swaps.has(r.trcn) || /대폐차/.test(r.note) ? '대폐차' : c.isSeoul(r.dealer) && !/지방/.test(r.note) ? '대리점 분배' : '지방', outs)
   // 출고 지방으로 센 대리점 (이름 표기가 달라 잘못 들어간 서울 대리점을 미리보기에서 보이게)
   const localDealers = [...new Set(outs.filter(r => !isSta(r.dealer) && !c.isSeoul(r.dealer)).map(r => r.dealer || '(대리점 없음)'))]
   // 입고인데 기사 앱 회수 기록이 없어 대리점을 모르는 것 (서울로 셈. 지방이면 비고에 '지방')
-  const unknownIn = ins.filter(r => !c.pickupDealer.has(r.trcn) && !/지방/.test(r.note)).length
+  const unknownIn = ins.filter(r => !r.manual && !c.pickupDealer.has(r.trcn) && !/지방/.test(r.note)).length
 
   // 특이사항: 키워드가 아닌 비고 → 같은 글끼리 묶어 한 줄
   const groups = new Map<string, { pre: string; note: string; ids: string[] }>()
@@ -79,6 +94,8 @@ export function summarize(rows: MoveRow[], c: Ctx) {
     g.ids.push(r.trcn); groups.set(pre + '|' + r.note, g)
   }
   const remarks = [...groups.values()].map(g => `${g.pre}${g.ids.map(x => `'${x}'`).join(', ')} 단말기 ${g.ids.length}대 ${g.note}`)
+  const manual = ins.filter(r => r.manual).map(r => r.trcn)
+  if (manual.length) remarks.unshift(`입고 단말기 중, ${manual.map(x => `'${x}'`).join(', ')} 단말기 ${manual.length}대 전산상 사용중으로 이동 처리 불가 (실물 입고, 엑셀에 수기 추가)`)
 
   const total = (ls: Line[]) => ({ T300: ls.reduce((s, l) => s + l.T300, 0), T600: ls.reduce((s, l) => s + l.T600, 0) })
   const days = [...new Set(rows.map(r => r.at.slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()

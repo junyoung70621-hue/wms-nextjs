@@ -5,7 +5,8 @@ import { requireTaxiUser } from '@/lib/taxiAuth'
 import { all } from '@/lib/taxiReport'
 import { sendMail } from '@/lib/email'
 import { sendTeamsCard, atecCard, atecHeader, atecNote, atecFooter, plainText } from '@/lib/teams'
-import { parseRows, sortRows, summarize, mailHtml, remarksOf, type DaySummary, type Line } from '@/lib/taxiDayClose'
+import { parseRows, sortRows, summarize, mailHtml, remarksOf, manualRows, type DaySummary, type Line } from '@/lib/taxiDayClose'
+import { classifyTaxi, normalizeTrcnId } from '@/lib/taxiTracking'
 
 // 업무마감: 이동출고현황 엑셀(+비고 열) → 입고/출고 표·특이사항 메일 (정리한 엑셀 첨부)
 // form: file, action=preview|send, pad(패드 입고 수량, 빈칸이면 표시 안 함), extra(특이사항 직접)
@@ -101,6 +102,11 @@ export async function POST(request: Request) {
   const pad = padRaw === '' ? null : Number(padRaw)
   if (pad !== null && !(Number.isInteger(pad) && pad >= 0 && pad <= 9999)) return bad('패드 수량은 0 이상 숫자로 넣어 주세요')
   const extra = String(form?.get('extra') ?? '').slice(0, 2000)
+  // 수기 입고: 전산상 사용중이라 이동 처리가 안 된 단말기 번호 (줄바꿈·쉼표·공백 구분)
+  const inUse = [...new Set(String(form?.get('inuse') ?? '').split(/[\s,;]+/).map(normalizeTrcnId).filter(Boolean))]
+  if (inUse.length > 200) return bad('수기 입고 번호는 200개까지 넣을 수 있습니다')
+  const wrongNo = inUse.filter(x => classifyTaxi(x) === '미분류')
+  if (wrongNo.length) return bad(`T300·T600 번호가 아닙니다: ${wrongNo.join(', ')}`)
 
   const wb = new ExcelJS.Workbook()
   try { await wb.xlsx.load(await file.arrayBuffer()) } catch { return bad('엑셀(.xlsx) 파일을 읽지 못했습니다') }
@@ -112,6 +118,9 @@ export async function POST(request: Request) {
   if (!parsed.rows.length) return bad('엑셀에 단말기 행이 없습니다')
   const date = parsed.rows.map(r => r.at.slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort().at(-1)
   if (!date) return bad('이동일자를 읽지 못했습니다')
+  const dup = inUse.filter(x => parsed.rows.some(r => r.trcn === x && r.stage === 0))
+  if (dup.length) return bad(`엑셀 입고에 이미 있는 번호입니다 (수기 입고에서 빼 주세요): ${dup.join(', ')}`)
+  parsed.rows.push(...manualRows(parsed.header, inUse.map(x => ({ trcn: x, model: classifyTaxi(x).startsWith('T600') ? 'T600' : 'T300' })), date, parsed.rows.length))
 
   // 기사 앱 기록은 엑셀 날짜 기준 120일 안에서
   const db = getSupabaseAdmin()

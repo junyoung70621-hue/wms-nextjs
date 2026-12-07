@@ -73,6 +73,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
   const [file, setFile] = useState<File | null>(null)
   const [pad, setPad] = useState('')
   const [extra, setExtra] = useState('')
+  const [inUse, setInUse] = useState('')
   const [to, setTo] = useState<string[]>([])
   const [view, setView] = useState<{ html: string; rows: number; summary: { localDealers: string[]; unknownIn: number } } | null>(null)
   const [busy, setBusy] = useState<'' | 'preview' | 'send'>('')
@@ -83,7 +84,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
     if (!f) return
     setBusy(action); setErr(''); setAsk(false)
     const fd = new FormData()
-    fd.set('file', f); fd.set('action', action); fd.set('pad', pad); fd.set('extra', extra); fd.set('to', to.join(','))
+    fd.set('file', f); fd.set('action', action); fd.set('pad', pad); fd.set('extra', extra); fd.set('inuse', inUse); fd.set('to', to.join(','))
     try {
       const r = await fetch('/api/taxi/day-close', { method: 'POST', body: fd })
       const d = await r.json().catch(() => ({ error: `서버 응답 오류 (${r.status})` }))
@@ -126,7 +127,13 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
         서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 나머지는 지방. 입고는 엑셀에 대리점이 없어 기사 앱 회수 기록의 대리점으로 나눕니다. 기사 앱 대폐차 번호도 자동 반영.
       </p>
       <label className="block space-y-1">
-        <span className="block font-bold text-[#111111]">3. 특이사항 추가 <span className="font-normal text-[#8A949C]">(한 줄에 하나, 없으면 비움)</span></span>
+        <span className="block font-bold text-[#111111]">3. 사용중이라 전산 이동이 안 된 단말기 <span className="font-normal text-[#8A949C]">(실물은 입고됐지만 엑셀에 없는 것 — 번호를 줄바꿈·쉼표로, 없으면 비움)</span></span>
+        <textarea value={inUse} onChange={e => setInUse(e.target.value)} rows={2} placeholder="예: 182150001, 180700123"
+          className="w-full rounded-md border border-[#E3E1DE] px-2 py-1.5 font-mono text-[13px] focus-visible:outline-2 focus-visible:outline-[#D60051]" />
+        <span className="block text-[12px] text-[#8A949C]">입고표에 <b>사용중 (전산 미이동)</b> 줄로 들어가고(지방 대리점 회수분은 지방 줄), 특이사항과 첨부 엑셀에도 추가됩니다.</span>
+      </label>
+      <label className="block space-y-1">
+        <span className="block font-bold text-[#111111]">4. 특이사항 추가 <span className="font-normal text-[#8A949C]">(한 줄에 하나, 없으면 비움)</span></span>
         <textarea value={extra} onChange={e => setExtra(e.target.value)} rows={2}
           className="w-full rounded-md border border-[#E3E1DE] px-2 py-1.5 text-[13px] focus-visible:outline-2 focus-visible:outline-[#D60051]" />
       </label>
@@ -134,7 +141,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
         <span className="font-bold text-[#111111]">미리보기</span>
         {view && <span className="text-[12px] text-[#8A949C]">엑셀 {view.rows}줄</span>}
         <Button type="button" variant="outline" className="ml-auto h-7 text-[11px] gap-1" disabled={!file || !!busy} onClick={() => call('preview')}>
-          {busy === 'preview' ? <Spin /> : <RefreshCw size={12} />} 패드·특이사항 반영
+          {busy === 'preview' ? <Spin /> : <RefreshCw size={12} />} 입력 내용 반영
         </Button>
       </div>
       {view && view.summary.localDealers.length > 0 && (
