@@ -6,7 +6,16 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ChevronUp, ChevronDown, X } from 'lucide-react'
 
-interface Driver { id: string; name: string; full_name: string; phone: string | null; has_pin: boolean; has_sig: boolean; locked: boolean; is_active: boolean; sort_order: number }
+// 기사 앱 마지막 접속 → "오늘 08:12" / "어제 17:40" / "12/03 09:10 (4일 전)"
+function seen(at?: string | null) {
+  if (!at) return <span className="text-[#8A949C]">기록 없음</span>
+  const kst = (t: number) => new Date(t + 9 * 3600_000).toISOString()
+  const k = kst(Date.parse(at)), days = Math.round((Date.parse(kst(Date.now()).slice(0, 10)) - Date.parse(k.slice(0, 10))) / 86400_000)
+  const hm = k.slice(11, 16)
+  const text = days === 0 ? `오늘 ${hm}` : days === 1 ? `어제 ${hm}` : `${k.slice(5, 7)}/${k.slice(8, 10)} ${hm} (${days}일 전)`
+  return <span className={days <= 1 ? 'text-[#0C7A57]' : days <= 3 ? 'text-[#2F3941]' : 'text-[#D60051]'}>{text}</span>
+}
+interface Driver { id: string; name: string; full_name: string; phone: string | null; has_pin: boolean; has_sig: boolean; locked: boolean; is_active: boolean; sort_order: number; last_seen_at?: string | null }
 interface Dealer { id: string; name: string; aliases: string[]; region: string | null; address: string | null; office_phone: string | null; is_active: boolean }
 interface CourseDealer { dealer_id: string; std_t600: number | null; std_t300: number | null; std_modem: number | null }
 interface Course { id: string; driver_id: string; code: 'A' | 'B' | 'C'; label: string; dealers: CourseDealer[] }
@@ -68,7 +77,7 @@ function DriversSection({ drivers, onChanged }: { drivers: Driver[]; onChanged: 
         <table className="w-full text-[12px]">
           <thead className="bg-[#F6F6F7] text-[#5A666F]"><tr>
             <th className={th}>호칭</th><th className={th}>실명</th><th className={th}>전화</th>
-            <th className={th}>PIN</th><th className={th}>본인서명</th><th className={th}>사용</th><th className={th}></th>
+            <th className={th}>PIN</th><th className={th}>본인서명</th><th className={th}>앱 마지막 접속</th><th className={th}>사용</th><th className={th}></th>
           </tr></thead>
           <tbody>
             {drivers.map(d => {
@@ -97,6 +106,7 @@ function DriversSection({ drivers, onChanged }: { drivers: Driver[]; onChanged: 
                       </div>
                     ) : '—'}
                   </td>
+                  <td className={`${td} whitespace-nowrap`}>{seen(d.last_seen_at)}</td>
                   <td className={td}><input type="checkbox" checked={d.is_active} onChange={x => run(api('/api/taxi/drivers', 'PATCH', { id: d.id, is_active: x.target.checked }), '저장됨')} /></td>
                   <td className={td}>
                     {e ? (

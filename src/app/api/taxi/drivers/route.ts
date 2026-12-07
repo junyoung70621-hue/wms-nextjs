@@ -9,12 +9,14 @@ const SELECT = 'id,name,full_name,phone,pin_hash,pin_locked_until,pin_fail_count
 // ── 기사 목록 (로그인 누구나 — 출고 업로드의 담당기사 선택에도 사용) ─────────────
 export async function GET() {
   const a = await requireTaxiUser(false); if (a.res) return a.res
-  const { data, error } = await getSupabaseAdmin().from('taxi_drivers').select(SELECT)
-    .order('sort_order').order('name')
+  const q = (cols: string) => getSupabaseAdmin().from('taxi_drivers').select(cols).order('sort_order').order('name')
+  // last_seen_at 은 db_migrations/taxi_driver_last_seen.sql 실행 전엔 없음 → 없이 다시
+  let { data, error } = await q(SELECT + ',last_seen_at')
+  if (error?.code === '42703') ({ data, error } = await q(SELECT))
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   const now = Date.now()
   return NextResponse.json({
-    data: (data ?? []).map(({ pin_hash, sig_path, pin_locked_until, ...d }) => ({
+    data: ((data ?? []) as unknown as { pin_hash: string | null; sig_path: string | null; pin_locked_until: string | null }[]).map(({ pin_hash, sig_path, pin_locked_until, ...d }) => ({
       ...d,
       has_pin: !!pin_hash,
       has_sig: !!sig_path,
