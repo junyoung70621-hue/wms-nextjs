@@ -109,7 +109,7 @@ export function PerformanceTab() {
 interface Handover {
   id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_id: string; driver_name: string; dealer_name: string
   terminals: { trcn_id: string; device_type: string }[]; materials: { item: string; qty: number }[]; dealer_signer_name: string; status: string
-  replacements?: { device_type: string; qty: number }[] | null
+  replacements?: { device_type?: string; qty?: number }[] | null
 }
 const kstTime = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(11, 16)
 function contents(h: Handover) {
@@ -120,7 +120,8 @@ function contents(h: Handover) {
 
 /** 기사 앱 전달·회수 기록 (전달일 from~to). 확인서 탭과 업무 마감 내역이 같이 씀 */
 function useHandovers(from: string, to: string, tick = 0) {   // tick 이 바뀌면 다시 불러옴
-  const [rows, setRows] = useState<Handover[]>([])
+  const k = `${from}|${to}`
+  const [got, setGot] = useState<{ k: string; rows: Handover[] }>({ k: '', rows: [] })
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
   const seq = useRef(0)
@@ -130,10 +131,13 @@ function useHandovers(from: string, to: string, tick = 0) {   // tick 이 바뀌
     fetch(`/api/taxi/handovers?${new URLSearchParams({ from, to })}`).then(async r => {
       const d = await r.json()
       if (n !== seq.current) return
-      if (!r.ok) { setErr(d.error ?? '조회 실패'); setRows([]) } else setRows(d.data ?? [])
+      if (!r.ok) setErr(d.error ?? '조회 실패')
+      else setGot({ k: `${from}|${to}`, rows: d.data ?? [] })
     }).catch(() => n === seq.current && setErr('조회 실패')).finally(() => n === seq.current && setLoading(false))
   }, [from, to, tick])
-  return { rows, loading, err }
+  // 기간이 바뀌면 새 기록이 올 때까지 옛 기간 행은 안 보여 줌 (같은 기간 1분 새로고침 중엔 그대로)
+  const rows = got.k === k ? got.rows : []
+  return { rows, loading: loading && got.k !== k, err: got.k === k ? '' : err }
 }
 
 export function ConfirmTab() {
@@ -143,7 +147,7 @@ export function ConfirmTab() {
   const [q, setQ] = useState('')
   const { rows, loading, err } = useHandovers(from, to)
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const [busy, setBusy] = useState<string | null>(null)   // 'zip' 또는 내려받는 확인서 id
+  const [busy, setBusy] = useState<string | null>(null)   // 'zip' 또는 내려받는 확인서 id (선택은 기간 바꿀 때 비움)
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -173,9 +177,9 @@ export function ConfirmTab() {
     <div className="space-y-3">
       <div className={`${box} p-3`}>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="date" value={from} onChange={e => e.target.value && setFrom(e.target.value)} className={dateCls} aria-label="시작일" />
+          <input type="date" value={from} onChange={e => { if (e.target.value) { setFrom(e.target.value); setSel(new Set()) } }} className={dateCls} aria-label="시작일" />
           <span className="text-[#8A949C]">~</span>
-          <input type="date" value={to} onChange={e => e.target.value && setTo(e.target.value)} className={dateCls} aria-label="종료일" />
+          <input type="date" value={to} onChange={e => { if (e.target.value) { setTo(e.target.value); setSel(new Set()) } }} className={dateCls} aria-label="종료일" />
           <div className="flex rounded border border-[#E3E1DE] overflow-hidden">
             {([['delivery', '납품'], ['pickup', '불량'], ['', '전체']] as const).map(([k, l]) => (
               <button key={l} type="button" onClick={() => setKind(k)}
@@ -269,7 +273,7 @@ export function DayCloseTable() {
       d.dealers.add(h.dealer_name)
       ;(h.kind === 'delivery' ? d.del : d.pick).push(...h.terminals)
       for (const x of h.materials) add(h.kind === 'delivery' ? d.mats : d.pickMats, x.item, x.qty)
-      d.swaps += (h.replacements ?? []).reduce((a, r) => a + r.qty, 0)
+      d.swaps += (h.replacements ?? []).reduce((a, r) => a + (r.qty == null ? 1 : Number(r.qty) || 0), 0)   // qty 없는 형태({serial, car_no})는 한 줄 = 1대
       if (h.status === 'needs_review') d.reviews++
     }
     return [...m.values()].sort((a, b) => b.date.localeCompare(a.date) || a.driver.localeCompare(b.driver))
@@ -377,21 +381,25 @@ export function LiveStatusSheet({ held }: { held: Record<string, string> }) {
   const [date, setDate] = useState(kstToday)
   const [tick, setTick] = useState(0)
   useEffect(() => { const t = setInterval(() => setTick(n => n + 1), REFRESH_MS); return () => clearInterval(t) }, [])
-  const { rows } = useHandovers(date, date, tick)
+  const { rows, loading: hLoading, err: hErr } = useHandovers(date, date, tick)
   const drivers = useMemo(() => [...new Map(rows.map(h => [h.driver_id, h.driver_name]))].sort((a, b) => a[1].localeCompare(b[1])), [rows])
   const [pick, setPick] = useState('')
   const [driver, name] = drivers.find(([id]) => id === pick) ?? drivers[0] ?? ['', '']
   const h = date === kstToday() ? held[name] ?? '0.0' : '0.0'
   const key = `${driver}|${date}|${h}`
-  const [res, setRes] = useState<{ key: string; grid?: Grid; err?: string; at?: string } | null>(null)
+  const [res, setRes] = useState<{ key: string; grid?: Grid; err?: string; at?: string; stale?: string } | null>(null)
 
   useEffect(() => {
     if (!driver) return
     let alive = true
     fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver, date, held: h, view: 'grid' })}`).then(async r => {
-      const d = await r.json()
-      if (alive) setRes(r.ok ? { key, grid: d, at: new Date(Date.now() + 9 * 3600_000).toISOString().slice(11, 16) } : { key, err: d.error ?? '불러오기 실패' })
-    }).catch(() => alive && setRes({ key, err: '불러오기 실패' }))
+      const d = await r.json().catch(() => ({}))
+      if (!alive) return
+      if (r.ok) setRes({ key, grid: d, at: new Date(Date.now() + 9 * 3600_000).toISOString().slice(11, 16) })
+      else fail(d.error ?? '불러오기 실패')
+    }).catch(() => alive && fail('불러오기 실패'))
+    // 1분 새로고침이 실패해도 보던 표는 그대로 두고 '새로 고침 실패'만 표시
+    function fail(err: string) { setRes(p => (p?.key === key && p.grid ? { ...p, stale: err } : { key, err })) }
     return () => { alive = false }
   }, [driver, date, h, key, tick])
 
@@ -406,7 +414,7 @@ export function LiveStatusSheet({ held }: { held: Record<string, string> }) {
   return (
     <div className={`${box} p-4 space-y-3`}>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="text-[13px] font-bold text-[#111111]">📊 자재 물류 현황 <span className="text-[#8A949C] font-normal text-[11px]">업무 마감 엑셀과 같은 표 · 1분마다 새로{cur?.at ? ` (${cur.at} 기준)` : ''}</span></div>
+        <div className="text-[13px] font-bold text-[#111111]">📊 자재 물류 현황 <span className="text-[#8A949C] font-normal text-[11px]">업무 마감 엑셀과 같은 표 · 1분마다 새로{cur?.at ? ` (${cur.at} 기준)` : ''}</span>{cur?.stale && <span className="ml-2 text-[11px] font-normal text-[#C2410C]">새로 고침 실패 — 1분 뒤 다시 시도</span>}</div>
         <div className="ml-auto flex items-center gap-2">
           <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} className={dateCls} aria-label="날짜" />
           <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={download} disabled={!driver || busy}>
@@ -422,8 +430,8 @@ export function LiveStatusSheet({ held }: { held: Record<string, string> }) {
           ))}
         </div>
       )}
-      {!driver ? (
-        <div className="text-[11px] text-[#8A949C] py-3 text-center bg-[#F6F6F7] rounded">이 날 기사 앱 기록이 없습니다.</div>
+      {!driver ? (hLoading ? <Loading /> : hErr ? <div className="text-[12px] text-[#C2410C]">{hErr}</div> : (
+        <div className="text-[11px] text-[#8A949C] py-3 text-center bg-[#F6F6F7] rounded">이 날 기사 앱 기록이 없습니다.</div>)
       ) : !cur ? <Loading /> : cur.err ? (
         <div className="text-[12px] text-[#C2410C]">{cur.err}</div>
       ) : <SheetTable {...cur.grid!} />}

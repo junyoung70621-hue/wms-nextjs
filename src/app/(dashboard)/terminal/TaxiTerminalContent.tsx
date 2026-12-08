@@ -368,7 +368,8 @@ function StatusTab({ perms }: { perms: Perms }) {
     if (!d.error) load()
   }
 
-  if (loading) return <div className="text-[12px] text-[#8A949C] py-8 text-center">불러오는 중…</div>
+  // 처음 한 번만 '불러오는 중' — 다시 불러올 땐 화면을 그대로 둬 아래 자재물류현황 표의 날짜·기사 선택이 안 풀리게
+  if (loading && !st) return <div className="text-[12px] text-[#8A949C] py-8 text-center">불러오는 중…</div>
   if (!st) return <div className="text-[12px] text-[#D60051] py-8 text-center">{msg || '데이터를 불러오지 못했습니다.'}</div>
 
   const m = st.metrics
