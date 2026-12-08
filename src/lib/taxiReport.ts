@@ -107,10 +107,17 @@ export async function performanceXlsx(from: string, to: string, d: Awaited<Retur
 
 // ── 확인서: 기사 앱이 만드는 엑셀을 서명 링크로 받아 옴 (양식은 기사 앱 한 곳에만)
 //   XLSX_LINK_SECRET = 기사 앱과 같은 값 (wms-nextjs2 src/lib/handoverNotify.ts 의 sign 과 같은 방식)
-export function confirmUrl(id: string): string {
+function sign(payload: string): string {
   const key = process.env.XLSX_LINK_SECRET
   if (!key) throw new Error('XLSX_LINK_SECRET 없음')
-  return `${DRIVER_ORIGIN}/api/handovers/${id}/xlsx?t=${createHmac('sha256', key).update(`xlsx:${id}`).digest('base64url').slice(0, 32)}`
+  return createHmac('sha256', key).update(payload).digest('base64url').slice(0, 32)
+}
+export const confirmUrl = (id: string) => `${DRIVER_ORIGIN}/api/handovers/${id}/xlsx?t=${sign(`xlsx:${id}`)}`
+// 업무 마감 엑셀 (기사 앱 /api/day-close 의 dayPayload 와 같은 모양). 코스는 비워 두면 기사 앱이 그날 기록에서 고름.
+// ponytail: held(마감 때 보유 양품 T600.T300)는 지난 날짜 값을 알 수 없어 0.0 → 현황표 보유 칸 빈칸. 필요하면 마감 때 DB 에 저장해 두고 읽기
+export function dayCloseUrl(driverId: string, date: string): string {
+  const held = '0.0'
+  return `${DRIVER_ORIGIN}/api/day-close?driver=${driverId}&date=${date}&course=&held=${held}&t=${sign(`day:${driverId}:${date}::${held}`)}`
 }
 export async function fetchConfirm(id: string): Promise<ArrayBuffer> {
   const r = await fetch(confirmUrl(id), { signal: AbortSignal.timeout(20_000), cache: 'no-store' })
@@ -119,10 +126,10 @@ export async function fetchConfirm(id: string): Promise<ArrayBuffer> {
 }
 
 export interface HandoverRow {
-  id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_name: string; dealer_name: string
+  id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_id: string; driver_name: string; dealer_name: string
   terminals: { trcn_id: string; device_type: string; reason?: string }[]; materials: { item: string; qty: number }[]
   dealer_signer_name: string; status: string
 }
-export const HANDOVER_SELECT = 'id,kind,handover_date,signed_at,driver_name,dealer_name,terminals,materials,dealer_signer_name,status'
+export const HANDOVER_SELECT = 'id,kind,handover_date,signed_at,driver_id,driver_name,dealer_name,terminals,materials,dealer_signer_name,status'
 export const confirmName = (h: Pick<HandoverRow, 'kind' | 'dealer_name' | 'handover_date'>) =>
   `${h.kind === 'pickup' ? '불량확인서' : '납품확인서'}_${h.dealer_name.replace(/[\\/:*?"<>|]/g, '')}_${h.handover_date}`

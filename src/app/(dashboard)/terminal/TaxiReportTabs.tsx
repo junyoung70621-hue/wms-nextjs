@@ -107,7 +107,7 @@ export function PerformanceTab() {
 
 // ── 납품확인서 ────────────────────────────────────────────────────────────────
 interface Handover {
-  id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_name: string; dealer_name: string
+  id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_id: string; driver_name: string; dealer_name: string
   terminals: { trcn_id: string; device_type: string }[]; materials: { item: string; qty: number }[]; dealer_signer_name: string; status: string
 }
 const kstTime = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(11, 16)
@@ -126,7 +126,8 @@ export function ConfirmTab() {
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const [busy, setBusy] = useState<string | null>(null)   // 'zip' 또는 내려받는 확인서 id
+  const [busy, setBusy] = useState<string | null>(null)   // 'zip' · 'day' 또는 내려받는 확인서 id
+  const [day, setDay] = useState('')   // 업무 마감 엑셀: 'driver_id|날짜'
   const seq = useRef(0)
 
   useEffect(() => {
@@ -162,6 +163,17 @@ export function ConfirmTab() {
     finally { setBusy(null) }
   }
   const nSel = shown.filter(h => sel.has(h.id)).length
+  // 조회한 기록에 있는 기사·날짜 (최근 날짜 먼저)
+  const days = useMemo(() => [...new Map(rows.map(h => [`${h.driver_id}|${h.handover_date}`, `${h.handover_date} ${h.driver_name}`]))]
+    .sort((a, b) => b[1].localeCompare(a[1])), [rows])
+  const dayKey = days.some(([k]) => k === day) ? day : days[0]?.[0] ?? ''
+  async function dayClose() {
+    const [driver, date] = dayKey.split('|')
+    setBusy('day')
+    try { await saveResponse(await fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver, date })}`), '업무마감.xlsx') }
+    catch (e) { alert(e instanceof Error ? e.message : '다운로드 실패') }
+    finally { setBusy(null) }
+  }
 
   return (
     <div className="space-y-3">
@@ -190,6 +202,14 @@ export function ConfirmTab() {
           {busy === 'zip' ? '묶는 중…' : `선택 다운로드 (ZIP)${nSel ? ` ${nSel}건` : ''}`}
         </Button>
         {nSel > MAX_ZIP && <span className="text-[11px] text-[#C2410C]">한 번에 {MAX_ZIP}건까지</span>}
+        <div className="ml-auto flex items-center gap-2">
+          <select value={dayKey} onChange={e => setDay(e.target.value)} disabled={!days.length} aria-label="업무 마감 기사·날짜" className={dateCls}>
+            {days.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={dayClose} disabled={!dayKey || busy !== null}>
+            {busy === 'day' ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Download className="size-3.5" />}업무 마감 엑셀
+          </Button>
+        </div>
       </div>
 
       {loading ? <Loading /> : err ? (
