@@ -207,7 +207,7 @@ function InfoEdit({ item, onChanged }: { item: Item; onChanged: () => void }) {
   const field = (k: keyof typeof f, label: string) => (
     <label className="block">
       <span className="text-[12px] text-[#5A666F]">{label}</span>
-      <input value={f[k]} onChange={e => setF(v => ({ ...v, [k]: e.target.value }))} disabled={busy}
+      <input value={f[k]} maxLength={200} onChange={e => setF(v => ({ ...v, [k]: e.target.value }))} disabled={busy}
         className="mt-0.5 w-full h-11 px-3 text-[15px] rounded-lg border border-[#D9D9D9] outline-none focus:border-[#111111]" />
     </label>
   )

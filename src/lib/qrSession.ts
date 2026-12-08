@@ -4,7 +4,7 @@ import { timingSafeEqual } from 'crypto'
 import { getSession } from './session'
 import { supabase } from './supabase'
 
-// 박스 QR 화면 전용 세션 — 4자리 PIN(QR_PIN env)으로 열림, 박스 조회·수량 증감만 허용
+// 박스 QR 화면 전용 세션 — 4자리 PIN(QR_PIN env)으로 열림, 박스 조회·수량 증감·품명/ERP/분류 수정 허용 (위치 변경 불가)
 type QrSession = { userId?: string }
 
 export async function getQrSession() {
