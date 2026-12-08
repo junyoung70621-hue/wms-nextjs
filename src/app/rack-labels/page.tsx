@@ -2,8 +2,8 @@ import { redirect } from 'next/navigation'
 import QRCode from 'qrcode'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
-import { boxLabel } from '@/lib/boxQr'
 import PrintButton from './PrintButton'
+import LabelSheet from './LabelSheet'
 
 // 자재센터 박스 QR 라벨 인쇄 (사이드바 없는 독립 페이지). ?rack=10-1 이면 그 렉만.
 //  ?kind=card : 현황표 카드 → /status-cards 로 이동 (센터 공용 화면)
@@ -49,7 +49,7 @@ export default async function RackLabelsPage({ searchParams }: { searchParams: S
   const labels = await Promise.all(boxes.map(async b => {
     const p = new URLSearchParams({ rack: b.rack_no, ...(b.shelf ? { shelf: b.shelf } : {}), box: b.box_no })
     const svg = await QRCode.toString(`${ORIGIN}/rack-map?${p}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
-    return { ...b, svg }
+    return { ...b, key: `${b.rack_no}|${b.shelf ?? ''}|${b.box_no}`, svg }
   }))
 
   return (
@@ -58,7 +58,7 @@ export default async function RackLabelsPage({ searchParams }: { searchParams: S
       <div className="flex items-start justify-between gap-3 mb-5 print:hidden">
         <div>
           <h1 className="text-[18px] font-bold text-[#111111]">자재센터 박스 QR 라벨{rack ? ` · 랙 ${rack}` : ''}</h1>
-          <p className="text-[12px] text-[#5A666F] mt-0.5">{labels.length}개 박스 · A4 한 장 40개(5×8) · 잘라서 박스 정면에 부착</p>
+          <p className="text-[12px] text-[#5A666F] mt-0.5">{labels.length}개 박스 · A4 한 장 40개(5×8) · 필요한 것만 골라 인쇄, 잘라서 박스 정면에 부착</p>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
             <span className="h-8 px-3 inline-flex items-center text-[12px] rounded-md border border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-semibold">박스 QR 라벨</span>
             <a href={cardHref} className="h-8 px-3 inline-flex items-center text-[12px] rounded-md border border-[#E3E1DE] text-[#2F3941]">현황표 카드 (A6)</a>
@@ -74,22 +74,7 @@ export default async function RackLabelsPage({ searchParams }: { searchParams: S
         <PrintButton />
       </div>
 
-      {labels.length === 0 ? (
-        <p className="text-[13px] text-[#8A949C]">박스 번호가 등록된 자재가 없습니다.</p>
-      ) : (
-        // 라벨 1칸 ≈ 38×34mm (글자 위 + QR 22mm 아래), A4 5열×8줄 = 40개
-        <div className="grid grid-cols-5 gap-[1.5mm] w-[194mm]">
-          {labels.map(l => (
-            <div key={`${l.rack_no}|${l.shelf}|${l.box_no}`}
-              className="label flex flex-col items-center justify-center border border-dashed border-[#9AA3AA] h-[33.5mm] px-[1mm] break-inside-avoid">
-              <div className="text-[9.5pt] font-bold text-[#111111] leading-none whitespace-nowrap tracking-tight">
-                {boxLabel(l.rack_no, l.shelf, l.box_no)}
-              </div>
-              <div className="qr w-[22mm] h-[22mm] mt-[1.5mm]" dangerouslySetInnerHTML={{ __html: l.svg }} />
-            </div>
-          ))}
-        </div>
-      )}
+      <LabelSheet key={rack ?? ''} labels={labels} origin={ORIGIN} />
     </main>
   )
 }
