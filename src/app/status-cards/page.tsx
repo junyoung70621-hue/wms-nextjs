@@ -8,7 +8,7 @@ import { canEditTemplate, normalizeTemplate, DEFAULT_TEMPLATE, type CardTemplate
 import StatusCards, { type Card } from './StatusCards'
 
 // 자재창고 현황표 카드 인쇄 (A6, A4 가로 2×2). 재고현황 '현황표 인쇄' / 자재창고지도에서 진입
-//  처음엔 A4 한 장(4칸)만 — 목록에서 골라 넣거나 직접 만들기 (ids 로 고른 자재가 오면 그것 전부)
+//  처음엔 빈 4칸(A4 한 장) — 빈 칸 눌러 자재 찾아 넣기·직접 입력. ids(재고현황에서 고른 자재)·rack 이 오면 그것으로 채워 시작
 //  ?center=강남센터  ?ids=1,2,3 (선택 자재만)  ?rack=10-1 (자재센터 렉 필터)
 // QR = 운영 도메인 /rack-map 딥링크 — 렉·박스가 있는 자재만 (자재센터)
 const ORIGIN = process.env.APP_URL || 'https://amwarehouse.vercel.app'

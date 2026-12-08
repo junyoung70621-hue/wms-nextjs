@@ -21,41 +21,24 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, templa
   center: string; rack: string | null; racks: string[]; hasIds: boolean; cards: Card[]
   template: CardTemplate; dbReady: boolean; canEdit: boolean; origin: string
 }) {
-  // 인쇄할 카드: 처음엔 A4 한 장(4칸). 재고현황에서 골라 온 자재면 그것 전부
-  const [sel, setSel] = useState<number[]>(() => cards.slice(0, hasIds ? cards.length : 4).map(c => c.id))
-  const [custom, setCustom] = useState<Card[]>([])
-  const [pick, setPick] = useState(false)
-  const [q, setQ] = useState('')
-  const [f, setF] = useState({ rack: '', shelf: '', box: '', name: '' })
-  const [err, setErr] = useState('')
-  const byId = useMemo(() => new Map(cards.map(c => [c.id, c])), [cards])
-  const shown = [...sel.map(id => byId.get(id)).filter((c): c is Card => !!c), ...custom]
-  const list = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    return t ? cards.filter(c => [c.item_name, c.erp_code, c.rack_no, c.box_no].some(v => (v ?? '').toLowerCase().includes(t))) : cards
-  }, [cards, q])
-  const toggle = (id: number) => setSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id])
-
-  async function addCustom() {
-    const r = f.rack.trim() || null, sh = f.shelf.trim() || null, b = f.box.trim() || null
-    if (!r && !f.name.trim()) { setErr('렉 또는 자재명 중 하나는 넣어 주세요'); return }
-    let svg: string | null = null
-    if (r && b) {
-      const p = new URLSearchParams({ rack: r, ...(sh ? { shelf: sh } : {}), box: b })
-      svg = await QRCode.toString(`${origin}/rack-map?${p}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
-    }
-    setCustom(c => [...c, { id: -Date.now(), rack_no: r, shelf: sh, box_no: b, item_name: f.name.trim() || null, category_large: null, category_mid: null, erp_code: null, svg }])
-    setF({ rack: f.rack, shelf: f.shelf, box: '', name: '' }); setErr('')
-  }
-
+  // 칸 = A4 한 장에 4칸. 처음엔 빈 4칸 → 빈 칸 눌러 자재를 넣음. 재고현황에서 골라 왔거나 렉을 정해 왔으면 그 자재로 채워 시작
+  const [slots, setSlots] = useState<(Card | null)[]>(() => {
+    const start: (Card | null)[] = hasIds || rack ? [...cards] : []
+    while (start.length === 0 || start.length % 4) start.push(null)
+    return start
+  })
+  const [picking, setPicking] = useState<number | null>(null)   // 채우는 중인 칸 번호
   const [tpl, setTpl] = useState(template)
   const [editing, setEditing] = useState(false)
   const [panel, setPanel] = useState(false)
   const [msg, setMsg] = useState('')
   const [saving, setSaving] = useState(false)
 
-  const sheets: Card[][] = []
-  for (let i = 0; i < shown.length; i += 4) sheets.push(shown.slice(i, i + 4))
+  const sheets: (Card | null)[][] = []
+  for (let i = 0; i < slots.length; i += 4) sheets.push(slots.slice(i, i + 4))
+  const filled = slots.filter(Boolean).length
+  const printSheets = sheets.filter(s => s.some(Boolean)).length
+  const setSlot = (i: number, c: Card | null) => setSlots(s => s.map((x, k) => (k === i ? c : x)))
   const setLabel = (k: keyof CardLabels, v: string) => setTpl(t => ({ ...t, labels: { ...t.labels, [k]: v } }))
 
   async function save() {
@@ -70,48 +53,40 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, templa
     } finally { setSaving(false) }
   }
 
+  const tab = (on: boolean) => `${btn} ${on ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-semibold' : 'border-[#E3E1DE] bg-white text-[#2F3941]'}`
   return (
     <main className="min-h-screen bg-[#F4F3F1] p-6 print:p-0 print:bg-white">
       <style>{CARD_CSS}</style>
-      <div className="flex items-start justify-between gap-3 mb-4 print:hidden">
+      <div className="flex items-start justify-between gap-3 mb-4 print:hidden max-w-[297mm] mx-auto">
         <div>
           <h1 className="text-[18px] font-bold text-[#111111]">{center} 현황표 카드{rack ? ` · 랙 ${rack}` : ''}{hasIds ? ' · 선택 자재' : ''}</h1>
-          <p className="text-[12px] text-[#5A666F] mt-0.5">
-            인쇄할 카드 {shown.length}장 · A4 {sheets.length}장 (목록 {cards.length}개 중) — A4 가로 · <b>실제 크기(100%)</b>로 인쇄 → 점선대로 4등분
+          <p className="text-[13px] text-[#2F3941] mt-1">
+            <b>빈 칸을 눌러 자재를 넣으세요.</b> 카드 {filled}장 · 인쇄 A4 {printSheets}장 (가로, <b>실제 크기 100%</b>) → 점선대로 4등분
           </p>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
-            <button onClick={() => setPick(p => !p)}
-              className={`${btn} ${pick ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-semibold' : 'border-[#E3E1DE] bg-white text-[#2F3941]'}`}>
-              카드 고르기·직접 만들기
-            </button>
-            <button onClick={() => setEditing(e => !e)}
-              className={`${btn} ${editing ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-semibold' : 'border-[#E3E1DE] bg-white text-[#2F3941]'}`}>
-              {editing ? '글자 수정 중 (끝내기)' : '카드 글자 수정'}
-            </button>
-            <button onClick={() => setPanel(p => !p)}
-              className={`${btn} ${panel ? 'border-[#D60051] bg-[#FCEEF3] text-[#D60051] font-semibold' : 'border-[#E3E1DE] bg-white text-[#2F3941]'}`}>
-              양식 설정
-            </button>
+            <button onClick={() => setSlots(s => [...s, null, null, null, null])} className={tab(false)}>+ 한 장 더 (4칸)</button>
+            <button onClick={() => setEditing(e => !e)} className={tab(editing)}>{editing ? '글자 수정 중 (끝내기)' : '카드 글자 수정'}</button>
+            <button onClick={() => setPanel(p => !p)} className={tab(panel)}>양식 설정</button>
             {racks.length > 0 && !hasIds && (
               <form method="get" className="flex items-center gap-1.5 ml-2">
                 <input type="hidden" name="center" value={center} />
-                <select name="rack" defaultValue={rack ?? ''} className={input}>
-                  <option value="">전체 렉</option>
-                  {racks.map(r => <option key={r} value={r}>렉 {r}</option>)}
+                <select name="rack" defaultValue={rack ?? ''} className={input} aria-label="렉">
+                  <option value="">렉 한꺼번에 넣기…</option>
+                  {racks.map(r => <option key={r} value={r}>렉 {r} 전부</option>)}
                 </select>
-                <button className={`${btn} border-[#E3E1DE] bg-white text-[#2F3941]`}>보기</button>
+                <button className={tab(false)}>넣기</button>
               </form>
             )}
           </div>
           <details className="mt-2 max-w-[640px] text-[12px] text-[#2F3941]">
             <summary className="cursor-pointer font-semibold text-[#111111]">사용 방법</summary>
             <ol className="mt-1.5 list-decimal space-y-1 pl-5 leading-relaxed">
-              <li>처음엔 A4 한 장(카드 4장)만 보입니다. 필요한 만큼만 인쇄하세요.</li>
-              <li><b>카드 고르기·직접 만들기</b>: 목록에서 자재를 눌러 넣고 빼고, 렉으로 좁히려면 오른쪽 렉 선택 후 [보기].</li>
-              <li>목록에 없는 박스는 <b>직접 만들기</b>에 렉·선반·박스(·자재명)를 넣고 [추가]. 렉과 박스가 있으면 QR도 생깁니다.</li>
+              <li>A4 한 장에 카드 4칸이 있습니다. <b>빈 칸을 누르고</b> 자재명·ERP·렉·박스로 찾아 고르면 그 칸에 들어갑니다.</li>
+              <li>목록에 없는 박스는 같은 창의 <b>직접 입력</b>에 렉·선반·박스·자재명을 넣으세요. 렉과 박스가 있으면 QR도 생깁니다.</li>
+              <li>카드를 빼려면 카드 오른쪽 위 <b>×</b>. 더 필요하면 <b>+ 한 장 더</b>. 렉 하나를 통째로 뽑으려면 <b>렉 한꺼번에 넣기</b>.</li>
               <li><b>카드 글자 수정</b>을 켜면 칸을 눌러 글자를 바로 고칠 수 있습니다 (이번 인쇄에만, 재고 데이터는 그대로).</li>
               <li>제목·칸 이름·QR 표시는 <b>양식 설정</b>에서 바꾸고 저장하면 이 센터 기본 양식이 됩니다.</li>
-              <li>[인쇄] → 용지 A4 가로, 배율 <b>실제 크기(100%)</b> → 점선대로 잘라 사용. QR은 폰 카메라로 찍으면 자재창고지도의 그 박스가 열립니다.</li>
+              <li>[인쇄] → A4 가로, 배율 <b>실제 크기(100%)</b>. 빈 칸은 인쇄되지 않고, 다 빈 장은 통째로 빠집니다. QR은 폰 카메라로 찍으면 자재창고지도의 그 박스가 열립니다.</li>
             </ol>
           </details>
           {editing && (
@@ -153,47 +128,96 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, templa
         </div>
       )}
 
-      {pick && (
-        <div className="print:hidden mb-4 max-w-[297mm] mx-auto bg-white border border-[#E3E1DE] rounded-[4px] p-4 space-y-3">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#2F3941]">
-            <b className="text-[13px] text-[#111111]">카드 고르기</b>
-            <span>{sel.length}개 선택</span>
-            <input value={q} onChange={e => setQ(e.target.value)} placeholder="자재명·ERP·렉·박스 검색" className={`${input} w-56`} aria-label="자재 검색" />
-            <button onClick={() => setSel(s => [...new Set([...s, ...list.map(c => c.id)])])} className={`${btn} border-[#E3E1DE] bg-white`}>보이는 것 모두 넣기 ({list.length})</button>
-            <button onClick={() => setSel([])} className={`${btn} border-[#E3E1DE] bg-white`}>모두 빼기</button>
-          </div>
-          <div className="max-h-64 overflow-y-auto rounded border border-[#F1F1F0]">
-            {list.length === 0 ? <p className="p-3 text-[12px] text-[#8A949C]">찾는 자재가 없습니다.</p> : list.map(c => (
-              <label key={c.id} className="flex items-center gap-2 px-2 py-1 text-[12px] border-b border-[#F6F6F7] hover:bg-[#FCEEF3] cursor-pointer">
-                <input type="checkbox" checked={sel.includes(c.id)} onChange={() => toggle(c.id)} />
-                <span className="w-28 shrink-0 text-[#5A666F]">{c.rack_no ? `렉${c.rack_no}${c.shelf ? `-${c.shelf}` : ''}${c.box_no ? ` BOX${c.box_no}` : ''}` : '위치 없음'}</span>
-                <span className="font-semibold text-[#111111]">{c.item_name}</span>
-                <span className="ml-auto font-mono text-[#8A949C]">{c.erp_code}</span>
-              </label>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[#2F3941]">
-            <b className="text-[13px] text-[#111111] mr-1">직접 만들기</b>
-            <input placeholder="렉 (예: 10-1)" value={f.rack} onChange={e => setF({ ...f, rack: e.target.value })} className={`${input} w-28`} aria-label="렉" />
-            <input placeholder="선반" value={f.shelf} onChange={e => setF({ ...f, shelf: e.target.value })} className={`${input} w-20`} aria-label="선반" />
-            <input placeholder="박스" value={f.box} onChange={e => setF({ ...f, box: e.target.value })} className={`${input} w-20`} aria-label="박스" />
-            <input placeholder="자재명 (선택)" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} className={`${input} w-56`} aria-label="자재명"
-              onKeyDown={e => { if (e.key === 'Enter') addCustom() }} />
-            <button onClick={addCustom} className={`${btn} border-[#D60051] bg-white text-[#D60051] font-semibold`}>추가</button>
-            {custom.length > 0 && <button onClick={() => setCustom([])} className={`${btn} border-[#E3E1DE] bg-white`}>직접 만든 카드 지우기 ({custom.length})</button>}
-            {err && <span role="alert" className="text-[#D60051]">{err}</span>}
-          </div>
+      {sheets.map((s, si) => (
+        <div key={si} className={`sheet${editing ? ' editing' : ''}${s.some(Boolean) ? '' : ' empty'}`}>
+          {s.map((c, k) => {
+            const i = si * 4 + k
+            return c ? (
+              <div key={i} className="slot">
+                <StatusCard c={c} tpl={tpl} editing={editing} />
+                <button type="button" onClick={() => setSlot(i, null)} aria-label="이 칸 비우기" title="이 칸 비우기"
+                  className="x print:hidden">×</button>
+              </div>
+            ) : (
+              <button type="button" key={i} onClick={() => setPicking(i)} className="cell blank">
+                <span>+ 눌러서 자재 넣기</span>
+              </button>
+            )
+          })}
+        </div>
+      ))}
+      {sheets.length > 1 && (
+        <div className="print:hidden max-w-[297mm] mx-auto text-right">
+          <button onClick={() => setSlots(s => { const t = [...s]; while (t.length > 4 && t.slice(-4).every(x => !x)) t.splice(-4); return t })}
+            className={`${btn} border-[#E3E1DE] bg-white text-[#2F3941]`}>뒤쪽 빈 장 지우기</button>
         </div>
       )}
-
-      {shown.length === 0
-        ? <p className="text-[13px] text-[#8A949C]">인쇄할 카드가 없습니다. [카드 고르기·직접 만들기]에서 넣어 주세요.</p>
-        : sheets.map((s, i) => (
-          <div key={i} className={`sheet${editing ? ' editing' : ''}`}>
-            {s.map(c => <StatusCard key={c.id} c={c} tpl={tpl} editing={editing} />)}
-          </div>
-        ))}
+      {picking !== null && (
+        <Picker cards={cards} origin={origin} onClose={() => setPicking(null)}
+          onPick={c => { setSlot(picking, c); setPicking(null) }} />
+      )}
     </main>
+  )
+}
+
+// 빈 칸 눌렀을 때: 자재 찾기 + 목록에 없으면 직접 입력
+function Picker({ cards, origin, onPick, onClose }: { cards: Card[]; origin: string; onPick: (c: Card) => void; onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const [f, setF] = useState({ rack: '', shelf: '', box: '', name: '' })
+  const [err, setErr] = useState('')
+  const list = useMemo(() => {
+    const t = q.trim().toLowerCase().replace(/\s/g, '')
+    const hit = (c: Card) => [c.item_name, c.erp_code, c.rack_no && `렉${c.rack_no}`, c.box_no && `box${c.box_no}`, c.category_mid]
+      .some(v => (v ?? '').toLowerCase().replace(/\s/g, '').includes(t))
+    return (t ? cards.filter(hit) : cards).slice(0, 50)
+  }, [cards, q])
+
+  async function custom() {
+    const r = f.rack.trim() || null, sh = f.shelf.trim() || null, b = f.box.trim() || null
+    if (!r && !f.name.trim()) { setErr('렉 또는 자재명 중 하나는 넣어 주세요'); return }
+    let svg: string | null = null
+    if (r && b) {
+      const p = new URLSearchParams({ rack: r, ...(sh ? { shelf: sh } : {}), box: b })
+      svg = await QRCode.toString(`${origin}/rack-map?${p}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+    }
+    onPick({ id: -Date.now(), rack_no: r, shelf: sh, box_no: b, item_name: f.name.trim() || null, category_large: null, category_mid: null, erp_code: null, svg })
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-6 pt-[10vh] print:hidden" role="dialog" aria-modal="true" aria-label="자재 넣기"
+      onClick={onClose} onKeyDown={e => { if (e.key === 'Escape') onClose() }}>
+      <div className="w-full max-w-[560px] rounded-md bg-white p-4 shadow-lg space-y-3" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between">
+          <b className="text-[14px] text-[#111111]">이 칸에 넣을 자재</b>
+          <button onClick={onClose} aria-label="닫기" className="text-[18px] leading-none text-[#8A949C] hover:text-[#111111]">×</button>
+        </div>
+        <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="자재명·ERP·렉·박스로 찾기 (예: 루프, 렉10-1)"
+          className={`${input} h-9 w-full text-[13px]`} aria-label="자재 찾기"
+          onKeyDown={e => { if (e.key === 'Enter' && list[0]) onPick(list[0]) }} />
+        <div className="max-h-[40vh] overflow-y-auto rounded border border-[#F1F1F0]">
+          {list.length === 0 ? <p className="p-3 text-[12px] text-[#8A949C]">찾는 자재가 없습니다. 아래 직접 입력을 써 주세요.</p> : list.map(c => (
+            <button key={c.id} type="button" onClick={() => onPick(c)}
+              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12px] border-b border-[#F6F6F7] hover:bg-[#FCEEF3] focus-visible:bg-[#FCEEF3] focus-visible:outline-none">
+              <span className="font-semibold text-[#111111]">{c.item_name}</span>
+              <span className="text-[#5A666F]">{c.rack_no ? `렉${c.rack_no}${c.shelf ? `-${c.shelf}단` : ''}${c.box_no ? ` BOX${c.box_no}` : ''}` : '위치 없음'}</span>
+              <span className="ml-auto font-mono text-[#8A949C]">{c.erp_code}</span>
+            </button>
+          ))}
+        </div>
+        <div className="rounded border border-dashed border-[#E3E1DE] p-2.5 space-y-2">
+          <div className="text-[12px] font-semibold text-[#2F3941]">목록에 없으면 직접 입력</div>
+          <div className="flex flex-wrap gap-1.5">
+            <input placeholder="렉 (예: 10-1)" value={f.rack} onChange={e => setF({ ...f, rack: e.target.value })} className={`${input} w-28`} aria-label="렉" />
+            <input placeholder="선반" value={f.shelf} onChange={e => setF({ ...f, shelf: e.target.value })} className={`${input} w-16`} aria-label="선반" />
+            <input placeholder="박스" value={f.box} onChange={e => setF({ ...f, box: e.target.value })} className={`${input} w-16`} aria-label="박스" />
+            <input placeholder="자재명" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} className={`${input} min-w-32 flex-1`} aria-label="자재명"
+              onKeyDown={e => { if (e.key === 'Enter') custom() }} />
+            <button onClick={custom} className="h-8 px-3 rounded-md bg-[#D60051] text-white text-[12px] font-bold hover:bg-[#A3003D]">넣기</button>
+          </div>
+          {err && <p role="alert" className="text-[12px] text-[#D60051]">{err}</p>}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -259,6 +283,13 @@ const CARD_CSS = `
 .qrcol { width:30mm; flex:none; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2.5mm; border-left:0.5mm solid #000 }
 .qrcol .qr { width:24mm; height:24mm } .qrcol .qr svg { width:100%; height:100%; display:block }
 .qrcol .cap { font-size:8.5pt; text-align:center; line-height:1.35 }
+@media print { .sheet.empty { display:none } .cell.blank span { display:none } .cell.blank { outline-color:transparent } }
+.slot { position:relative; display:flex } .slot > .cell { flex:1 }
+.slot .x { position:absolute; top:2mm; right:2mm; width:8mm; height:8mm; border-radius:50%; background:#111; color:#fff; font-size:14pt; line-height:1; cursor:pointer }
+.slot .x:hover { background:#D60051 } .slot .x:focus-visible { outline:2px solid #D60051; outline-offset:2px }
+.cell.blank { align-items:center; justify-content:center; background:#fff; cursor:pointer; border:0; font:inherit }
+.cell.blank span { border:0.6mm dashed #C2C7CC; border-radius:1.2mm; width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:14pt; font-weight:700; color:#8A949C }
+.cell.blank:hover span, .cell.blank:focus-visible span { border-color:#D60051; color:#D60051; background:#FCEEF3 } .cell.blank:focus-visible { outline-color:#D60051 }
 @media screen { .sheet.editing td[contenteditable="true"] { cursor:text; box-shadow:inset 0 0 0 1px #F4A3BF }
   .sheet.editing td[contenteditable="true"]:focus { outline:none; box-shadow:inset 0 0 0 2px #D60051 } }
 `
