@@ -114,10 +114,23 @@ function sign(payload: string): string {
 }
 export const confirmUrl = (id: string) => `${DRIVER_ORIGIN}/api/handovers/${id}/xlsx?t=${sign(`xlsx:${id}`)}`
 // 업무 마감 엑셀 (기사 앱 /api/day-close 의 dayPayload 와 같은 모양). 코스는 비워 두면 기사 앱이 그날 기록에서 고름.
-// ponytail: held(마감 때 보유 양품 T600.T300)는 지난 날짜 값을 알 수 없어 0.0 → 현황표 보유 칸 빈칸. 필요하면 마감 때 DB 에 저장해 두고 읽기
-export function dayCloseUrl(driverId: string, date: string): string {
-  const held = '0.0'
+//   held = 기사 보유 양품 'T600.T300' → 현황표 재고수량 칸. 오늘은 현재 보유를 넣고, 지난 날짜는 그때 값을 몰라 0.0(빈칸)
+// ponytail: 지난 날짜 재고수량이 필요하면 마감 때 held 를 DB 에 저장해 두고 읽기
+export function dayCloseUrl(driverId: string, date: string, held = '0.0'): string {
   return `${DRIVER_ORIGIN}/api/day-close?driver=${driverId}&date=${date}&course=&held=${held}&t=${sign(`day:${driverId}:${date}::${held}`)}`
+}
+/** 엑셀 첫 시트 → 화면용 표: 칸 글자(수식은 저장된 값) + 병합 범위('A1:AI1') */
+export async function sheetGrid(buf: ArrayBuffer): Promise<{ rows: string[][]; merges: string[] }> {
+  const wb = new ExcelJS.Workbook()
+  await wb.xlsx.load(buf)
+  const ws = wb.worksheets[0]
+  const rows: string[][] = []
+  for (let r = 1; r <= ws.rowCount; r++) {
+    const row = ws.getRow(r), cells: string[] = []
+    for (let c = 1; c <= ws.columnCount; c++) { const x = row.getCell(c); cells.push(x.value == null ? '' : x.text.trim()) }   // 빈 병합 칸은 .text 가 오류
+    rows.push(cells)
+  }
+  return { rows, merges: (ws.model as { merges?: string[] }).merges ?? [] }
 }
 export async function fetchConfirm(id: string): Promise<ArrayBuffer> {
   const r = await fetch(confirmUrl(id), { signal: AbortSignal.timeout(20_000), cache: 'no-store' })
@@ -128,8 +141,8 @@ export async function fetchConfirm(id: string): Promise<ArrayBuffer> {
 export interface HandoverRow {
   id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_id: string; driver_name: string; dealer_name: string
   terminals: { trcn_id: string; device_type: string; reason?: string }[]; materials: { item: string; qty: number }[]
-  dealer_signer_name: string; status: string
+  dealer_signer_name: string; status: string; replacements?: { device_type: string; qty: number }[] | null
 }
-export const HANDOVER_SELECT = 'id,kind,handover_date,signed_at,driver_id,driver_name,dealer_name,terminals,materials,dealer_signer_name,status'
+export const HANDOVER_SELECT = 'id,kind,handover_date,signed_at,driver_id,driver_name,dealer_name,terminals,materials,replacements,dealer_signer_name,status'
 export const confirmName = (h: Pick<HandoverRow, 'kind' | 'dealer_name' | 'handover_date'>) =>
   `${h.kind === 'pickup' ? '불량확인서' : '납품확인서'}_${h.dealer_name.replace(/[\\/:*?"<>|]/g, '')}_${h.handover_date}`

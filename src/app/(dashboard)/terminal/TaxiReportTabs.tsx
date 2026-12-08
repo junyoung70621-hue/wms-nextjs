@@ -109,6 +109,7 @@ export function PerformanceTab() {
 interface Handover {
   id: string; kind: 'delivery' | 'pickup'; handover_date: string; signed_at: string; driver_id: string; driver_name: string; dealer_name: string
   terminals: { trcn_id: string; device_type: string }[]; materials: { item: string; qty: number }[]; dealer_signer_name: string; status: string
+  replacements?: { device_type: string; qty: number }[] | null
 }
 const kstTime = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(11, 16)
 function contents(h: Handover) {
@@ -117,28 +118,32 @@ function contents(h: Handover) {
   return [...[...m].map(([k, v]) => `${k} ${v}대`), ...h.materials.map(x => `${x.item} ${x.qty}`)].join(', ') || '-'
 }
 
-export function ConfirmTab() {
-  const [from, setFrom] = useState(() => periodOf(currentMonth()).from)
-  const [to, setTo] = useState(kstToday)
-  const [kind, setKind] = useState<'' | 'delivery' | 'pickup'>('delivery')
-  const [q, setQ] = useState('')
+/** 기사 앱 전달·회수 기록 (전달일 from~to). 확인서 탭과 업무 마감 내역이 같이 씀 */
+function useHandovers(from: string, to: string, tick = 0) {   // tick 이 바뀌면 다시 불러옴
   const [rows, setRows] = useState<Handover[]>([])
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
-  const [sel, setSel] = useState<Set<string>>(new Set())
-  const [busy, setBusy] = useState<string | null>(null)   // 'zip' · 'day' 또는 내려받는 확인서 id
-  const [day, setDay] = useState('')   // 업무 마감 엑셀: 'driver_id|날짜'
   const seq = useRef(0)
-
   useEffect(() => {
     const n = ++seq.current
-    setLoading(true); setErr(''); setSel(new Set())
+    setLoading(true); setErr('')
     fetch(`/api/taxi/handovers?${new URLSearchParams({ from, to })}`).then(async r => {
       const d = await r.json()
       if (n !== seq.current) return
       if (!r.ok) { setErr(d.error ?? '조회 실패'); setRows([]) } else setRows(d.data ?? [])
     }).catch(() => n === seq.current && setErr('조회 실패')).finally(() => n === seq.current && setLoading(false))
-  }, [from, to])
+  }, [from, to, tick])
+  return { rows, loading, err }
+}
+
+export function ConfirmTab() {
+  const [from, setFrom] = useState(() => periodOf(currentMonth()).from)
+  const [to, setTo] = useState(kstToday)
+  const [kind, setKind] = useState<'' | 'delivery' | 'pickup'>('delivery')
+  const [q, setQ] = useState('')
+  const { rows, loading, err } = useHandovers(from, to)
+  const [sel, setSel] = useState<Set<string>>(new Set())
+  const [busy, setBusy] = useState<string | null>(null)   // 'zip' 또는 내려받는 확인서 id
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -163,17 +168,6 @@ export function ConfirmTab() {
     finally { setBusy(null) }
   }
   const nSel = shown.filter(h => sel.has(h.id)).length
-  // 조회한 기록에 있는 기사·날짜 (최근 날짜 먼저)
-  const days = useMemo(() => [...new Map(rows.map(h => [`${h.driver_id}|${h.handover_date}`, `${h.handover_date} ${h.driver_name}`]))]
-    .sort((a, b) => b[1].localeCompare(a[1])), [rows])
-  const dayKey = days.some(([k]) => k === day) ? day : days[0]?.[0] ?? ''
-  async function dayClose() {
-    const [driver, date] = dayKey.split('|')
-    setBusy('day')
-    try { await saveResponse(await fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver, date })}`), '업무마감.xlsx') }
-    catch (e) { alert(e instanceof Error ? e.message : '다운로드 실패') }
-    finally { setBusy(null) }
-  }
 
   return (
     <div className="space-y-3">
@@ -202,14 +196,6 @@ export function ConfirmTab() {
           {busy === 'zip' ? '묶는 중…' : `선택 다운로드 (ZIP)${nSel ? ` ${nSel}건` : ''}`}
         </Button>
         {nSel > MAX_ZIP && <span className="text-[11px] text-[#C2410C]">한 번에 {MAX_ZIP}건까지</span>}
-        <div className="ml-auto flex items-center gap-2">
-          <select value={dayKey} onChange={e => setDay(e.target.value)} disabled={!days.length} aria-label="업무 마감 기사·날짜" className={dateCls}>
-            {days.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-          </select>
-          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={dayClose} disabled={!dayKey || busy !== null}>
-            {busy === 'day' ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Download className="size-3.5" />}업무 마감 엑셀
-          </Button>
-        </div>
       </div>
 
       {loading ? <Loading /> : err ? (
@@ -249,6 +235,198 @@ export function ConfirmTab() {
           </table>
         </div>
       )}
+    </div>
+  )
+}
+
+// ── 업무 마감 내역 (현황 탭 아래): 기사 앱 기록을 기사·날짜별 한 줄로. 기사가 전달·회수할 때마다 그날 줄이 채워짐
+interface DayRow {
+  key: string; driver_id: string; driver: string; date: string; dealers: Set<string>
+  del: { device_type: string }[]; pick: { device_type: string }[]; mats: Map<string, number>; pickMats: Map<string, number>; swaps: number; reviews: number
+}
+const DEVICE_ORDER = ['T600', 'T600(지방)', 'T300']
+function devText(ts: { device_type: string }[]) {
+  const m = new Map<string, number>()
+  for (const t of ts) m.set(t.device_type, (m.get(t.device_type) ?? 0) + 1)
+  const rank = (k: string) => DEVICE_ORDER.indexOf(k) + 1 || 99
+  return [...m].sort((a, b) => rank(a[0]) - rank(b[0])).map(([k, v]) => `${k} ${v}`).join(' · ') || '-'
+}
+const matText = (m: Map<string, number>) => [...m].map(([k, v]) => `${k} ${v}`).join(', ') || '-'
+const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
+
+export function DayCloseTable() {
+  const [from, setFrom] = useState(() => periodOf(currentMonth()).from)
+  const [to, setTo] = useState(kstToday)
+  const { rows, loading, err } = useHandovers(from, to)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const days = useMemo(() => {
+    const m = new Map<string, DayRow>()
+    for (const h of rows) {
+      const key = `${h.driver_id}|${h.handover_date}`
+      let d = m.get(key)
+      if (!d) m.set(key, d = { key, driver_id: h.driver_id, driver: h.driver_name, date: h.handover_date, dealers: new Set(), del: [], pick: [], mats: new Map(), pickMats: new Map(), swaps: 0, reviews: 0 })
+      d.dealers.add(h.dealer_name)
+      ;(h.kind === 'delivery' ? d.del : d.pick).push(...h.terminals)
+      for (const x of h.materials) add(h.kind === 'delivery' ? d.mats : d.pickMats, x.item, x.qty)
+      d.swaps += (h.replacements ?? []).reduce((a, r) => a + r.qty, 0)
+      if (h.status === 'needs_review') d.reviews++
+    }
+    return [...m.values()].sort((a, b) => b.date.localeCompare(a.date) || a.driver.localeCompare(b.driver))
+  }, [rows])
+
+  async function download(d: DayRow) {
+    setBusy(d.key)
+    try { await saveResponse(await fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver: d.driver_id, date: d.date })}`), '업무마감내역서.xlsx') }
+    catch (e) { alert(e instanceof Error ? e.message : '다운로드 실패') }
+    finally { setBusy(null) }
+  }
+
+  const th = 'px-2 py-1.5 text-left font-semibold whitespace-nowrap'
+  return (
+    <div className={`${box} p-4 space-y-3`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="text-[13px] font-bold text-[#111111]">📋 업무 마감 내역 <span className="text-[#8A949C] font-normal">({days.length})</span></div>
+        <div className="ml-auto flex items-center gap-2">
+          <input type="date" value={from} onChange={e => e.target.value && setFrom(e.target.value)} className={dateCls} aria-label="시작일" />
+          <span className="text-[#8A949C]">~</span>
+          <input type="date" value={to} onChange={e => e.target.value && setTo(e.target.value)} className={dateCls} aria-label="종료일" />
+        </div>
+      </div>
+      {loading ? <Loading /> : err ? (
+        <div className="text-[12px] text-[#C2410C]">{err}</div>
+      ) : !days.length ? (
+        <div className="text-[11px] text-[#8A949C] py-3 text-center bg-[#F6F6F7] rounded">이 기간 기사 앱 기록이 없습니다.</div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px]">
+            <thead><tr className="bg-[#F6F6F7] text-[#5A666F]">
+              <th className={th}>날짜</th><th className={th}>기사</th><th className={`${th} text-right`}>대리점</th>
+              <th className={th}>납품</th><th className={th}>납품 소모품</th><th className={`${th} text-right`}>대폐차</th>
+              <th className={th}>불량입고</th><th className={th}>회수 자재</th><th className={`${th} text-center`}>내역서</th>
+            </tr></thead>
+            <tbody>{days.map(d => (
+              <tr key={d.key} className="border-t border-[#E3E1DE] hover:bg-[#FAFAF9] align-top">
+                <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">{d.date}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap font-semibold text-[#2F3941]">{d.driver}
+                  {d.reviews > 0 && <span className="ml-1 text-[#C2410C] font-semibold">확인 필요 {d.reviews}</span>}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{d.dealers.size}곳</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">{devText(d.del)}</td>
+                <td className="px-2 py-1.5 text-[#5A666F]">{matText(d.mats)}</td>
+                <td className="px-2 py-1.5 text-right tabular-nums">{d.swaps || '-'}</td>
+                <td className="px-2 py-1.5 whitespace-nowrap">{devText(d.pick)}</td>
+                <td className="px-2 py-1.5 text-[#5A666F]">{matText(d.pickMats)}</td>
+                <td className="px-2 py-1.5 text-center">
+                  <button type="button" onClick={() => download(d)} disabled={busy !== null} aria-label={`${d.date} ${d.driver} 업무 마감 내역서 받기`}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-[#D60051] ring-1 ring-[#F3C1D3] hover:bg-[#FDF2F6] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#D60051]">
+                    {busy === d.key ? <Loader2 className="size-3 animate-spin motion-reduce:animate-none" /> : <Download className="size-3" />}엑셀
+                  </button>
+                </td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── 현황 탭: 업무 마감 엑셀의 자재물류현황 표를 화면에 그대로 (기사 앱이 만든 엑셀을 표로 바꿔 보여 줌, 1분마다 새로)
+//   held = 기사 이름 → 지금 보유 양품 'T600.T300' (오늘 표의 재고수량 칸)
+type Grid = { rows: string[][]; merges: string[] }
+const REFRESH_MS = 60_000
+const cellRef = (ref: string) => {
+  const m = ref.match(/^([A-Z]+)(\d+)$/)!
+  return { r: Number(m[2]), c: [...m[1]].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) }
+}
+
+function SheetTable({ rows, merges }: Grid) {
+  const FIRST = 3   // 1·2행 = 제목·날짜(위에 글자로), 3행부터 표
+  const span = new Map<string, { rs: number; cs: number }>(), covered = new Set<string>()
+  for (const m of merges) {
+    const [a, b] = m.split(':').map(cellRef)
+    if (a.r < FIRST) continue
+    span.set(`${a.r}:${a.c}`, { rs: b.r - a.r + 1, cs: b.c - a.c + 1 })
+    for (let r = a.r; r <= b.r; r++) for (let c = a.c; c <= b.c; c++) if (r !== a.r || c !== a.c) covered.add(`${r}:${c}`)
+  }
+  return (
+    <div className="space-y-1">
+      <div className="text-[14px] font-bold text-[#111111]">{rows[0]?.[0]}</div>
+      <div className="text-[12px] text-[#5A666F]">{rows[1]?.[0]}</div>
+      <div className="overflow-x-auto">
+        <table className="border-collapse text-[11px]">
+          <tbody>{rows.slice(FIRST - 1).map((row, i) => {
+            const r = FIRST + i
+            // 양식 줄: 3~5 머리글, 15 물류합계, 16~17 재고수량
+            const tone = r <= 5 ? 'bg-[#F6F6F7] font-semibold text-[#5A666F]' : r >= 15 ? 'bg-[#FDF5F8] font-semibold' : ''
+            return <tr key={r}>{row.map((v, ci) => {
+              const c = ci + 1, k = `${r}:${c}`
+              if (covered.has(k)) return null
+              const sp = span.get(k)
+              return <td key={k} rowSpan={sp?.rs} colSpan={sp?.cs}
+                className={`border border-[#E3E1DE] px-1.5 py-1 whitespace-pre-line tabular-nums ${c === 1 ? 'text-left min-w-24' : 'text-center min-w-8'} ${tone}`}>{v}</td>
+            })}</tr>
+          })}</tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+export function LiveStatusSheet({ held }: { held: Record<string, string> }) {
+  const [date, setDate] = useState(kstToday)
+  const [tick, setTick] = useState(0)
+  useEffect(() => { const t = setInterval(() => setTick(n => n + 1), REFRESH_MS); return () => clearInterval(t) }, [])
+  const { rows } = useHandovers(date, date, tick)
+  const drivers = useMemo(() => [...new Map(rows.map(h => [h.driver_id, h.driver_name]))].sort((a, b) => a[1].localeCompare(b[1])), [rows])
+  const [pick, setPick] = useState('')
+  const [driver, name] = drivers.find(([id]) => id === pick) ?? drivers[0] ?? ['', '']
+  const h = date === kstToday() ? held[name] ?? '0.0' : '0.0'
+  const key = `${driver}|${date}|${h}`
+  const [res, setRes] = useState<{ key: string; grid?: Grid; err?: string; at?: string } | null>(null)
+
+  useEffect(() => {
+    if (!driver) return
+    let alive = true
+    fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver, date, held: h, view: 'grid' })}`).then(async r => {
+      const d = await r.json()
+      if (alive) setRes(r.ok ? { key, grid: d, at: new Date(Date.now() + 9 * 3600_000).toISOString().slice(11, 16) } : { key, err: d.error ?? '불러오기 실패' })
+    }).catch(() => alive && setRes({ key, err: '불러오기 실패' }))
+    return () => { alive = false }
+  }, [driver, date, h, key, tick])
+
+  const cur = res?.key === key ? res : null
+  const [busy, setBusy] = useState(false)
+  async function download() {
+    setBusy(true)
+    try { await saveResponse(await fetch(`/api/taxi/day-close/xlsx?${new URLSearchParams({ driver, date, held: h })}`), '업무마감내역서.xlsx') }
+    catch (e) { alert(e instanceof Error ? e.message : '다운로드 실패') }
+    finally { setBusy(false) }
+  }
+  return (
+    <div className={`${box} p-4 space-y-3`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="text-[13px] font-bold text-[#111111]">📊 자재 물류 현황 <span className="text-[#8A949C] font-normal text-[11px]">업무 마감 엑셀과 같은 표 · 1분마다 새로{cur?.at ? ` (${cur.at} 기준)` : ''}</span></div>
+        <div className="ml-auto flex items-center gap-2">
+          <input type="date" value={date} onChange={e => e.target.value && setDate(e.target.value)} className={dateCls} aria-label="날짜" />
+          <Button type="button" variant="outline" className="h-8 text-[12px]" onClick={download} disabled={!driver || busy}>
+            {busy ? <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Download className="size-3.5" />}마감내역서 받기
+          </Button>
+        </div>
+      </div>
+      {drivers.length > 0 && (
+        <div role="tablist" aria-label="기사" className="flex flex-wrap gap-1 border-b border-[#E3E1DE]">
+          {drivers.map(([id, n]) => (
+            <button key={id} type="button" role="tab" aria-selected={id === driver} onClick={() => setPick(id)}
+              className={`-mb-px h-8 px-3 text-[12px] font-semibold border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-[#D60051] ${id === driver ? 'border-[#D60051] text-[#D60051]' : 'border-transparent text-[#5A666F] hover:text-[#2F3941]'}`}>{n}</button>
+          ))}
+        </div>
+      )}
+      {!driver ? (
+        <div className="text-[11px] text-[#8A949C] py-3 text-center bg-[#F6F6F7] rounded">이 날 기사 앱 기록이 없습니다.</div>
+      ) : !cur ? <Loading /> : cur.err ? (
+        <div className="text-[12px] text-[#C2410C]">{cur.err}</div>
+      ) : <SheetTable {...cur.grid!} />}
     </div>
   )
 }

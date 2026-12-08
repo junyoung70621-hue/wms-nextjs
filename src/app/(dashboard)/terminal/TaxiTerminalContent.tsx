@@ -16,7 +16,7 @@ import {
 import type { SessionUser } from '@/lib/session'
 import GuestCallout from '@/components/auth/GuestCallout'
 import TaxiAdminTab from './TaxiAdminTab'
-import { PerformanceTab, ConfirmTab } from './TaxiReportTabs'
+import { PerformanceTab, ConfirmTab, DayCloseTable, LiveStatusSheet } from './TaxiReportTabs'
 import { FixDialog, RestoreDialog, MaterialsDialog, type FixRow } from './TaxiHoldingsEdit'
 import { DayCloseDialog } from './TaxiDayClose'
 import {
@@ -244,6 +244,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
           <TabsTrigger value="delivery" className="text-[12px]">배송 이력</TabsTrigger>
           {!perms.isGuest && <TabsTrigger value="performance" className="text-[12px]">실적자료</TabsTrigger>}
           {!perms.isGuest && <TabsTrigger value="confirms" className="text-[12px]">납품확인서</TabsTrigger>}
+          {!perms.isGuest && <TabsTrigger value="dayclose" className="text-[12px]">업무 마감</TabsTrigger>}
           {perms.canWrite && <TabsTrigger value="admin" className="text-[12px]">기사·대리점</TabsTrigger>}
         </TabsList>
 
@@ -254,6 +255,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
         {!perms.isGuest && <TabsContent value="performance" className="mt-4"><PerformanceTab /></TabsContent>}
         {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab /></TabsContent>}
+        {!perms.isGuest && <TabsContent value="dayclose" className="mt-4"><DayCloseTable /></TabsContent>}
         {perms.canWrite && <TabsContent value="admin" className="mt-4"><TaxiAdminTab /></TabsContent>}
       </Tabs>
     </div>
@@ -373,6 +375,11 @@ function StatusTab({ perms }: { perms: Perms }) {
   // 자재센터 단말기가 없어도 대리점에서 받은 것·소모품만 가진 기사도 카드로
   const cards: DriverGroup[] = [...st.drivers, ...[...new Set([...Object.keys(extra.pickups), ...Object.keys(extra.mats)])]
     .filter(n => !st.drivers.some(g => g.driver === n)).map(n => ({ driver: n, count: 0, items: [] }))]
+  // 기사 지금 보유 양품 'T600.T300' (기사 앱 마감 때와 같은 셈: 번호가 아닌 행 제외)
+  const held = Object.fromEntries(st.drivers.map(g => {
+    const ok = g.items.filter(i => /^\d{6,12}$/.test(i.trcn_id))
+    return [g.driver, `${ok.filter(i => i.device_type.startsWith('T600')).length}.${ok.filter(i => i.device_type === 'T300').length}`]
+  }))
   return (
     <div className="space-y-4">
       {/* 메트릭 */}
@@ -468,6 +475,9 @@ function StatusTab({ perms }: { perms: Perms }) {
           ))}
         </div>
       </div>
+
+      {/* 자재 물류 현황: 업무 마감 엑셀 첫 장을 화면에 (기사 앱 기록) */}
+      {!perms.isGuest && <LiveStatusSheet held={held} />}
 
       {uploadDir && (
         <UploadModal direction={uploadDir} onClose={() => setUploadDir(null)} onSaved={load} />
