@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { boxLabel } from '@/lib/boxQr'
 
-type Item = { id: number; item_name: string; quantity: number; category_mid: string | null }
+type Item = { id: number; item_name: string; quantity: number; category_mid: string | null; erp_code: string | null }
 type Staff = { id: string; name: string }
 
 const USER_KEY = 'wms-qr-user' // 이 기기에서 고른 작업자 — 다음 PIN 입력 때 자동 지정
@@ -146,9 +146,17 @@ function ItemCard({ item, onChanged }: { item: Item; onChanged: () => void }) {
   return (
     <div className="bg-white rounded-xl border border-[#E3E1DE] p-4">
       <div className="flex items-start justify-between gap-3">
-        <div className="text-[15px] font-bold text-[#111111] leading-snug">{item.item_name}</div>
-        <div className={`text-[22px] font-extrabold leading-none flex-shrink-0 ${item.quantity === 0 ? 'text-[#D60051]' : 'text-[#111111]'}`}>
-          {item.quantity.toLocaleString()}<span className="text-[13px] font-semibold text-[#5A666F] ml-0.5">개</span>
+        <div className="min-w-0">
+          <div className="text-[15px] font-bold text-[#111111] leading-snug">{item.item_name}</div>
+          <div className="mt-0.5 text-[12px] text-[#5A666F]">
+            분류 {item.category_mid || '-'} · ERP {item.erp_code || '-'}
+          </div>
+        </div>
+        <div className="text-right flex-shrink-0">
+          <div className="text-[11px] text-[#8A949C]">잔여수량</div>
+          <div className={`text-[22px] font-extrabold leading-none ${item.quantity === 0 ? 'text-[#D60051]' : 'text-[#111111]'}`}>
+            {item.quantity.toLocaleString()}<span className="text-[13px] font-semibold text-[#5A666F] ml-0.5">개</span>
+          </div>
         </div>
       </div>
       {isTerminal ? (
@@ -164,6 +172,58 @@ function ItemCard({ item, onChanged }: { item: Item; onChanged: () => void }) {
         </div>
       )}
       {msg && <p className={`mt-2 text-[12px] ${msg.includes('반영') ? 'text-[#2F3941]' : 'text-[#D60051]'}`}>{msg}</p>}
+      {!isTerminal && <InfoEdit item={item} onChanged={onChanged} />}
+    </div>
+  )
+}
+
+// 품명·ERP·분류 수정 — 위치(렉·선반·박스)는 바꿀 수 없음
+function InfoEdit({ item, onChanged }: { item: Item; onChanged: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [f, setF] = useState({ item_name: item.item_name, erp_code: item.erp_code ?? '', category_mid: item.category_mid ?? '' })
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  async function save() {
+    if (!f.item_name.trim()) { setMsg('품명을 입력해 주세요'); return }
+    setBusy(true); setMsg('')
+    try {
+      const res = await fetch('/api/box', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: item.id, info: f }),
+      })
+      const d = await res.json()
+      if (!res.ok) { setMsg(d.error || '저장 실패'); return }
+      setOpen(false); onChanged()
+    } catch { setMsg('저장 실패') } finally { setBusy(false) }
+  }
+
+  if (!open) {
+    return (
+      <button onClick={() => { setF({ item_name: item.item_name, erp_code: item.erp_code ?? '', category_mid: item.category_mid ?? '' }); setMsg(''); setOpen(true) }}
+        className="mt-3 text-[13px] font-semibold text-[#2F3941] underline underline-offset-2">정보 수정 (품명·ERP·분류)</button>
+    )
+  }
+  const field = (k: keyof typeof f, label: string) => (
+    <label className="block">
+      <span className="text-[12px] text-[#5A666F]">{label}</span>
+      <input value={f[k]} onChange={e => setF(v => ({ ...v, [k]: e.target.value }))} disabled={busy}
+        className="mt-0.5 w-full h-11 px-3 text-[15px] rounded-lg border border-[#D9D9D9] outline-none focus:border-[#111111]" />
+    </label>
+  )
+  return (
+    <div className="mt-3 pt-3 border-t border-[#F1F1F0] space-y-2">
+      {field('item_name', '품명')}
+      {field('erp_code', 'ERP')}
+      {field('category_mid', '분류')}
+      <p className="text-[12px] text-[#8A949C]">박스 위치(렉·선반)와 박스 번호는 여기서 변경할 수 없습니다.</p>
+      {msg && <p className="text-[12px] text-[#D60051]">{msg}</p>}
+      <div className="flex gap-2">
+        <button onClick={() => setOpen(false)} disabled={busy}
+          className="flex-1 h-11 rounded-lg border border-[#E3E1DE] text-[14px] text-[#2F3941]">취소</button>
+        <button onClick={save} disabled={busy}
+          className="flex-1 h-11 rounded-lg bg-[#111111] text-white text-[14px] font-bold disabled:opacity-50">{busy ? '저장 중…' : '저장'}</button>
+      </div>
     </div>
   )
 }
