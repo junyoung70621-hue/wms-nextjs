@@ -123,7 +123,7 @@ export function DayCloseDialog({ onClose, onDone }: { onClose: () => void; onDon
       </div>
       <p className="text-[12px] text-[#5A666F] leading-relaxed">
         엑셀 맨 끝에 <b>비고</b> 열을 만들어 적으면 반영됩니다:{' '}
-        <b>해지</b>·<b>사용중</b> → 해지 단말기 / <b>예비품</b> → 예비품 불량 예상 / <b>대폐차</b> → 대폐차 / <b>지방</b> → 지방 / 그 밖의 글 → 특이사항(같은 글끼리 묶음).
+        <b>해지</b>·<b>사용중</b> → 해지 단말기 / <b>예비품</b>·<b>예상</b> → 예비품 불량 예상 / <b>대폐차</b> → 대폐차 / <b>지방</b> → 지방 / 그 밖의 글 → 특이사항(같은 글끼리 묶음).
         서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 나머지는 지방. 입고는 엑셀에 대리점이 없어 기사 앱 회수 기록의 대리점으로 나눕니다. 기사 앱 대폐차 번호도 자동 반영.
       </p>
       <label className="block space-y-1">

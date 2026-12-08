@@ -1,7 +1,7 @@
 // 택시 업무마감 — 고객사 전산 '이동출고현황' 엑셀 → 입고/출고 표 + 특이사항 메일. 순수 함수만 (DB·메일은 /api/taxi/day-close)
 //   흐름 순서: 대리점→수리센터(불량입고) → 수리센터→수리센터(양품화) → 수리센터→센터(수리완료) → 센터→대리점(출고) → 대리점→운수사(사용)
 //   서울 = A·B·C조 코스 대리점 + 에스티에이파트너스, 그 밖의 대리점은 전부 지방 (입고는 엑셀에 대리점이 비어 기사 앱 회수 기록의 대리점)
-//   비고(맨 끝 열, 직접 적음): 해지·사용중 → 해지 단말기 / 예비품 → 예비품 불량 예상 / 대폐차 → 대폐차 / 지방 → 지방 / 그 밖의 글 → 특이사항
+//   비고(맨 끝 열, 직접 적음): 해지·사용중 → 해지 단말기 / 예비품·예상 → 예비품 불량 예상 / 대폐차 → 대폐차 / 지방 → 지방 / 그 밖의 글 → 특이사항
 //   수기 입고(manualRows): 실물은 들어왔지만 전산상 사용중이라 이동 처리가 안 돼 엑셀에 없는 단말기 → 입고 '사용중 (전산 미이동)' 줄
 
 export const STAGES = [
@@ -18,7 +18,7 @@ export interface Ctx {
 }
 export type Line = { label: string; T300: number; T600: number; system: string }
 
-const KEY = /해지|사용중|예비품|대폐차|지방/
+const KEY = /해지|사용중|예비품|예상|대폐차|지방/
 export const isSta = (d: string) => /STA|에스티에이/i.test(d)
 const norm = (s: unknown) => String(s ?? '').trim()
 
@@ -74,7 +74,7 @@ export function summarize(rows: MoveRow[], c: Ctx) {
     const p = c.pickupDealer.get(r.trcn)
     const local = /지방/.test(r.note) || (!!p && !isSta(p) && !c.isSeoul(p))   // 대리점을 모르면 서울(대리점 불량)
     if (r.manual) return local ? '지방 사용중 (전산 미이동)' : '사용중 (전산 미이동)'
-    if (/예비품/.test(r.note)) return '예비품 불량 예상'
+    if (/예비품|예상/.test(r.note)) return '예비품 불량 예상'
     const term = /해지|사용중/.test(r.note)
     return local ? (term ? '지방 (해지 단말기)' : '지방') : term ? '해지 단말기' : '대리점 불량'
   }, ins).filter(l => !/전산 미이동/.test(l.label) || l.T300 + l.T600 > 0)   // 수기 입고 줄은 있을 때만
