@@ -442,8 +442,8 @@ function RackDetailModal({ rackNo, label, items, terminals, focus, canEdit, onBo
           </div>
           <div className="flex items-center gap-3 flex-shrink-0">
             {canEdit && rackItems.length > 0 && (
-              <a href={`/rack-labels?rack=${encodeURIComponent(rackNo)}`} target="_blank" rel="noopener"
-                className="text-[11px] font-semibold text-[#2F3941] underline underline-offset-2 hover:text-[#D60051]">이 렉 QR 라벨</a>
+              <a href={`/status-cards?center=${encodeURIComponent('자재센터')}&rack=${encodeURIComponent(rackNo)}`} target="_blank" rel="noopener"
+                className="text-[11px] font-semibold text-[#2F3941] underline underline-offset-2 hover:text-[#D60051]">이 렉 현황표 카드</a>
             )}
             <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none">×</button>
           </div>
@@ -824,9 +824,9 @@ export default function RackMapContent({ user, qrBox = null }: { user: SessionUs
         )}
         <GuestCallout label="자재명·IH 검색 → 랙·선반·박스 위치 표시" />
         {isHub && canEdit && (
-          <a href="/rack-labels" target="_blank" rel="noopener"
+          <a href={`/status-cards?center=${encodeURIComponent('자재센터')}`} target="_blank" rel="noopener"
             className="h-8 px-3 inline-flex items-center text-[12px] rounded-md border border-[#E3E1DE] text-[#2F3941] hover:bg-[#F1F1F0]">
-            박스 QR 라벨 인쇄
+            현황표 카드 인쇄 (QR)
           </a>
         )}
         <span className="text-[11px] text-[#8A949C] ml-auto">

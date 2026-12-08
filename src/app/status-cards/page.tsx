@@ -7,7 +7,8 @@ import { isMissingTable } from '@/lib/field'
 import { canEditTemplate, normalizeTemplate, DEFAULT_TEMPLATE, type CardTemplate } from '@/lib/statusCard'
 import StatusCards, { type Card } from './StatusCards'
 
-// 자재창고 현황표 카드 인쇄 (A6, A4 가로 2×2). 재고현황 '현황표 인쇄' / 박스 라벨 화면에서 진입
+// 자재창고 현황표 카드 인쇄 (A6, A4 가로 2×2). 재고현황 '현황표 인쇄' / 자재창고지도에서 진입
+//  처음엔 A4 한 장(4칸)만 — 목록에서 골라 넣거나 직접 만들기 (ids 로 고른 자재가 오면 그것 전부)
 //  ?center=강남센터  ?ids=1,2,3 (선택 자재만)  ?rack=10-1 (자재센터 렉 필터)
 // QR = 운영 도메인 /rack-map 딥링크 — 렉·박스가 있는 자재만 (자재센터)
 const ORIGIN = process.env.APP_URL || 'https://amwarehouse.vercel.app'
@@ -58,7 +59,7 @@ export default async function StatusCardsPage({ searchParams }: { searchParams: 
   return (
     <StatusCards
       center={center} rack={rack} racks={racks} hasIds={ids.length > 0} cards={cards}
-      template={template} dbReady={dbReady} canEdit={canEditTemplate(u, center)}
+      template={template} dbReady={dbReady} canEdit={canEditTemplate(u, center)} origin={ORIGIN}
     />
   )
 }
