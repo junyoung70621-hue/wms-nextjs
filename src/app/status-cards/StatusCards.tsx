@@ -82,7 +82,7 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, templa
             <summary className="cursor-pointer font-semibold text-[#111111]">사용 방법</summary>
             <ol className="mt-1.5 list-decimal space-y-1 pl-5 leading-relaxed">
               <li>A4 한 장에 카드 4칸이 있습니다. <b>빈 칸을 누르고</b> 자재명·ERP·렉·박스로 찾아 고르면 그 칸에 들어갑니다.</li>
-              <li>목록에 없는 박스는 같은 창의 <b>직접 입력</b>에 렉·선반·박스·자재명을 넣으세요. 렉과 박스가 있으면 QR도 생깁니다.</li>
+              <li>목록에 없는 박스는 같은 창의 <b>직접 입력</b>에 렉·선반·박스·구분·분류·ERP·자재명을 넣으세요. 렉과 박스가 있으면 QR도 생깁니다.</li>
               <li>카드를 빼려면 카드 오른쪽 위 <b>×</b>. 더 필요하면 <b>+ 한 장 더</b>. 렉 하나를 통째로 뽑으려면 <b>렉 한꺼번에 넣기</b>.</li>
               <li><b>카드 글자 수정</b>을 켜면 칸을 눌러 글자를 바로 고칠 수 있습니다 (이번 인쇄에만, 재고 데이터는 그대로).</li>
               <li>제목·칸 이름·QR 표시는 <b>양식 설정</b>에서 바꾸고 저장하면 이 센터 기본 양식이 됩니다.</li>
@@ -163,7 +163,7 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, templa
 // 빈 칸 눌렀을 때: 자재 찾기 + 목록에 없으면 직접 입력
 function Picker({ cards, origin, onPick, onClose }: { cards: Card[]; origin: string; onPick: (c: Card) => void; onClose: () => void }) {
   const [q, setQ] = useState('')
-  const [f, setF] = useState({ rack: '', shelf: '', box: '', name: '' })
+  const [f, setF] = useState({ rack: '', shelf: '', box: '', name: '', large: '', mid: '', erp: '' })
   const [err, setErr] = useState('')
   const list = useMemo(() => {
     const t = q.trim().toLowerCase().replace(/\s/g, '')
@@ -180,7 +180,7 @@ function Picker({ cards, origin, onPick, onClose }: { cards: Card[]; origin: str
       const p = new URLSearchParams({ rack: r, ...(sh ? { shelf: sh } : {}), box: b })
       svg = await QRCode.toString(`${origin}/rack-map?${p}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
     }
-    onPick({ id: -Date.now(), rack_no: r, shelf: sh, box_no: b, item_name: f.name.trim() || null, category_large: null, category_mid: null, erp_code: null, svg })
+    onPick({ id: -Date.now(), rack_no: r, shelf: sh, box_no: b, item_name: f.name.trim() || null, category_large: f.large.trim() || null, category_mid: f.mid.trim() || null, erp_code: f.erp.trim() || null, svg })
   }
 
   return (
@@ -210,6 +210,12 @@ function Picker({ cards, origin, onPick, onClose }: { cards: Card[]; origin: str
             <input placeholder="렉 (예: 10-1)" value={f.rack} onChange={e => setF({ ...f, rack: e.target.value })} className={`${input} w-28`} aria-label="렉" />
             <input placeholder="선반" value={f.shelf} onChange={e => setF({ ...f, shelf: e.target.value })} className={`${input} w-16`} aria-label="선반" />
             <input placeholder="박스" value={f.box} onChange={e => setF({ ...f, box: e.target.value })} className={`${input} w-16`} aria-label="박스" />
+            <input placeholder="구분 (버스·택시)" list="card-large" value={f.large} onChange={e => setF({ ...f, large: e.target.value })} className={`${input} w-32`} aria-label="구분" />
+            <datalist id="card-large"><option value="버스" /><option value="택시" /></datalist>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <input placeholder="분류 (예: 단말기)" value={f.mid} onChange={e => setF({ ...f, mid: e.target.value })} className={`${input} w-32`} aria-label="분류" />
+            <input placeholder="ERP 코드" value={f.erp} onChange={e => setF({ ...f, erp: e.target.value })} className={`${input} w-36 font-mono`} aria-label="ERP 코드" />
             <input placeholder="자재명" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} className={`${input} min-w-32 flex-1`} aria-label="자재명"
               onKeyDown={e => { if (e.key === 'Enter') custom() }} />
             <button onClick={custom} className="h-8 px-3 rounded-md bg-[#D60051] text-white text-[12px] font-bold hover:bg-[#A3003D]">넣기</button>
