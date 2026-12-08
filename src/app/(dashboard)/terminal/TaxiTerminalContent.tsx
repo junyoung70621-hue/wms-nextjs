@@ -254,7 +254,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
         {!perms.isGuest && <TabsContent value="performance" className="mt-4"><PerformanceTab /></TabsContent>}
-        {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab /></TabsContent>}
+        {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab canWrite={perms.canWrite} /></TabsContent>}
         {!perms.isGuest && <TabsContent value="dayclose" className="mt-4"><DayCloseTable /></TabsContent>}
         {perms.canWrite && <TabsContent value="admin" className="mt-4"><TaxiAdminTab /></TabsContent>}
       </Tabs>

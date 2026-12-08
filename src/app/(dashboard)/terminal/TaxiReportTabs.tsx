@@ -1,9 +1,10 @@
 'use client'
 // 택시단말현황 > 실적자료 (전월 20일 ~ 당월 19일 청구 기간) · 납품확인서 (기사 앱 전달·회수 기록 검색·다운로드)
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Download } from 'lucide-react'
+import { Loader2, Download, ListChecks } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { ConfirmItemsDialog } from './TaxiConfirmItems'
 
 const MAX_ZIP = 30   // api/taxi/handovers/zip 과 같은 수
 const kstToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)
@@ -140,7 +141,8 @@ function useHandovers(from: string, to: string, tick = 0) {   // tick 이 바뀌
   return { rows, loading: loading && got.k !== k, err: got.k === k ? '' : err }
 }
 
-export function ConfirmTab() {
+export function ConfirmTab({ canWrite = false }: { canWrite?: boolean }) {
+  const [editItems, setEditItems] = useState(false)
   const [from, setFrom] = useState(() => periodOf(currentMonth()).from)
   const [to, setTo] = useState(kstToday)
   const [kind, setKind] = useState<'' | 'delivery' | 'pickup'>('delivery')
@@ -200,7 +202,13 @@ export function ConfirmTab() {
           {busy === 'zip' ? '묶는 중…' : `선택 다운로드 (ZIP)${nSel ? ` ${nSel}건` : ''}`}
         </Button>
         {nSel > MAX_ZIP && <span className="text-[11px] text-[#C2410C]">한 번에 {MAX_ZIP}건까지</span>}
+        {canWrite && (
+          <Button type="button" variant="outline" className="h-8 text-[12px] ml-auto" onClick={() => setEditItems(true)}>
+            <ListChecks className="size-3.5" />납품확인서 소모품 줄 편집
+          </Button>
+        )}
       </div>
+      {editItems && <ConfirmItemsDialog onClose={() => setEditItems(false)} />}
 
       {loading ? <Loading /> : err ? (
         <div className={`${box} p-4 text-[12px] text-[#C2410C]`}>{err}</div>
