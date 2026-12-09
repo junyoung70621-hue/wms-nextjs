@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { boxLabel } from '@/lib/boxQr'
 
-type Item = { id: number; item_name: string; quantity: number; category_mid: string | null; erp_code: string | null }
+type Item = { id: number; item_name: string; quantity: number; category_mid: string | null; erp_code: string | null; note: string | null }
 type Staff = { id: string; name: string }
 
 const USER_KEY = 'wms-qr-user' // 이 기기에서 고른 작업자 — 다음 PIN 입력 때 자동 지정
@@ -13,6 +13,7 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
   const [items, setItems] = useState<Item[]>([])
   const [actor, setActor] = useState('')
   const [viaLogin, setViaLogin] = useState(false) // 로그인 작업자는 PIN '변경' 무의미 → 숨김
+  const [needPin, setNeedPin] = useState(true)
   const [msg, setMsg] = useState('')
 
   const qs = new URLSearchParams({ rack, ...(shelf ? { shelf } : {}), box }).toString()
@@ -20,8 +21,8 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/box?${qs}`)
-      if (res.status === 401) { setState('pin'); return }
       const d = await res.json()
+      if (res.status === 401) { setNeedPin(d.pin !== false); setState('pin'); return }
       if (!res.ok) { setMsg(d.error || '불러오기 실패'); setState('error'); return }
       setItems(d.items); setActor(d.actor); setViaLogin(d.viaLogin); setState('ready')
     } catch { setMsg('불러오기 실패 — 신호가 약하면 잠시 후 새로고침해 주세요'); setState('error') }
@@ -51,7 +52,7 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
       <div className="p-4 space-y-3 max-w-[520px] mx-auto">
         {state === 'loading' && <p className="text-[13px] text-[#8A949C] py-8 text-center">불러오는 중…</p>}
         {state === 'error' && <p className="text-[13px] text-[#D60051] py-8 text-center">{msg}</p>}
-        {state === 'pin' && <PinForm onDone={load} />}
+        {state === 'pin' && <PinForm needPin={needPin} onDone={load} />}
         {state === 'ready' && (
           items.length === 0
             ? <p className="text-[13px] text-[#8A949C] py-8 text-center">이 박스에 등록된 자재가 없습니다.</p>
@@ -62,11 +63,17 @@ export default function BoxClient({ rack, shelf, box }: { rack: string; shelf: s
   )
 }
 
-function PinForm({ onDone }: { onDone: () => void }) {
+function PinForm({ needPin, onDone }: { needPin: boolean; onDone: () => void }) {
   const [pin, setPin] = useState('')
   const [staff, setStaff] = useState<Staff[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+
+  // PIN 꺼짐: 비밀번호 칸 없이 바로 작업자 선택 (이 기기에서 골랐던 작업자면 자동)
+  useEffect(() => {
+    if (!needPin) submit('', localStorage.getItem(USER_KEY))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needPin])
 
   async function submit(p: string, userId: string | null) {
     setBusy(true); setMsg('')
@@ -101,6 +108,8 @@ function PinForm({ onDone }: { onDone: () => void }) {
       </div>
     )
   }
+
+  if (!needPin) return <p className="text-[13px] text-[#8A949C] py-8 text-center">{msg || '불러오는 중…'}</p>
 
   return (
     <div className="bg-white rounded-xl border border-[#E3E1DE] p-5 text-center">
@@ -172,36 +181,68 @@ function ItemCard({ item, onChanged }: { item: Item; onChanged: () => void }) {
         </div>
       )}
       {msg && <p className={`mt-2 text-[12px] ${msg.includes('반영') ? 'text-[#2F3941]' : 'text-[#D60051]'}`}>{msg}</p>}
-      {!isTerminal && <InfoEdit item={item} onChanged={onChanged} />}
+      <MarkEdit item={item} infoEditable={!isTerminal} onChanged={onChanged} />
     </div>
   )
 }
 
-// 품명·ERP·분류 수정 — 위치(렉·선반·박스)는 바꿀 수 없음
-function InfoEdit({ item, onChanged }: { item: Item; onChanged: () => void }) {
+const patchBox = async (body: object) => {
+  const res = await fetch('/api/box', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const d = await res.json().catch(() => ({}))
+  return res.ok ? null : (d.error as string) || '저장 실패'
+}
+
+// ★ 다시 뽑기: 품명·ERP·분류를 고치고(바로 WMS 반영) 메모와 함께 현황표 표시 → PC 인쇄 화면 ★ 버튼에서 모아 인쇄
+// 위치(렉·선반·박스)는 바꿀 수 없음
+// 단말기(infoEditable=false)는 품명 등은 못 바꾸고 표시·메모만
+function MarkEdit({ item, infoEditable, onChanged }: { item: Item; infoEditable: boolean; onChanged: () => void }) {
+  const marked = item.note !== null
+  const init = () => ({ item_name: item.item_name, erp_code: item.erp_code ?? '', category_mid: item.category_mid ?? '', note: item.note ?? '' })
   const [open, setOpen] = useState(false)
-  const [f, setF] = useState({ item_name: item.item_name, erp_code: item.erp_code ?? '', category_mid: item.category_mid ?? '' })
+  const [f, setF] = useState(init)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
 
   async function save() {
-    if (!f.item_name.trim()) { setMsg('품명을 입력해 주세요'); return }
+    if (infoEditable && !f.item_name.trim()) { setMsg('품명을 입력해 주세요'); return }
     setBusy(true); setMsg('')
     try {
-      const res = await fetch('/api/box', {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: item.id, info: f }),
-      })
-      const d = await res.json()
-      if (!res.ok) { setMsg(d.error || '저장 실패'); return }
+      const { note, ...info } = f
+      const err = (infoEditable ? await patchBox({ id: item.id, info }) : null) ?? await patchBox({ id: item.id, mark: true, note })
+      if (err) { setMsg(err); return }
       setOpen(false); onChanged()
+    } catch { setMsg('저장 실패') } finally { setBusy(false) }
+  }
+  async function unmark() {
+    setBusy(true); setMsg('')
+    try {
+      const err = await patchBox({ id: item.id, mark: false })
+      if (err) setMsg(err); else onChanged()
     } catch { setMsg('저장 실패') } finally { setBusy(false) }
   }
 
   if (!open) {
     return (
-      <button onClick={() => { setF({ item_name: item.item_name, erp_code: item.erp_code ?? '', category_mid: item.category_mid ?? '' }); setMsg(''); setOpen(true) }}
-        className="mt-3 text-[13px] font-semibold text-[#2F3941] underline underline-offset-2">정보 수정 (품명·ERP·분류)</button>
+      <div className="mt-3 pt-3 border-t border-[#F1F1F0]">
+        {marked ? (
+          <div className="rounded-lg bg-[#FCEEF3] px-3 py-2.5">
+            <div className="text-[13px] font-bold text-[#D60051]">★ 현황표 다시 뽑기 표시됨</div>
+            {item.note && <div className="mt-0.5 text-[13px] text-[#111111] whitespace-pre-wrap">{item.note}</div>}
+            <div className="mt-2 flex gap-2">
+              <button onClick={() => { setF(init()); setMsg(''); setOpen(true) }} disabled={busy}
+                className="flex-1 h-10 rounded-lg border border-[#D60051] text-[13px] font-semibold text-[#D60051] bg-white">수정</button>
+              <button onClick={unmark} disabled={busy}
+                className="flex-1 h-10 rounded-lg border border-[#E3E1DE] text-[13px] text-[#2F3941] bg-white disabled:opacity-50">표시 해제</button>
+            </div>
+          </div>
+        ) : (
+          <button onClick={() => { setF(init()); setMsg(''); setOpen(true) }}
+            className="w-full h-11 rounded-lg border border-[#D60051] text-[14px] font-bold text-[#D60051] active:bg-[#FCEEF3]">
+            ☆ 현황표 다시 뽑기{infoEditable ? ' (품명·분류 바꾸기)' : ''}
+          </button>
+        )}
+        {msg && <p className="mt-2 text-[12px] text-[#D60051]">{msg}</p>}
+      </div>
     )
   }
   const field = (k: keyof typeof f, label: string) => (
@@ -213,16 +254,27 @@ function InfoEdit({ item, onChanged }: { item: Item; onChanged: () => void }) {
   )
   return (
     <div className="mt-3 pt-3 border-t border-[#F1F1F0] space-y-2">
-      {field('item_name', '품명')}
-      {field('erp_code', 'ERP')}
-      {field('category_mid', '분류')}
-      <p className="text-[12px] text-[#8A949C]">박스 위치(렉·선반)와 박스 번호는 여기서 변경할 수 없습니다.</p>
+      <div className="text-[13px] font-bold text-[#D60051]">★ 현황표 다시 뽑기</div>
+      {infoEditable && <>
+        {field('item_name', '품명')}
+        {field('category_mid', '분류')}
+        {field('erp_code', 'ERP')}
+      </>}
+      <label className="block">
+        <span className="text-[12px] text-[#5A666F]">메모 (선택 — 바꿀 내용·참고)</span>
+        <textarea value={f.note} maxLength={200} rows={2} onChange={e => setF(v => ({ ...v, note: e.target.value }))} disabled={busy}
+          className="mt-0.5 w-full px-3 py-2 text-[15px] rounded-lg border border-[#D9D9D9] outline-none focus:border-[#111111]" />
+      </label>
+      <p className="text-[12px] text-[#8A949C]">
+        {infoEditable ? '저장하면 품명·분류·ERP가 바로 바뀌고, ' : '단말기는 품명 등을 여기서 바꿀 수 없어 메모만 남깁니다. '}
+        PC 현황표 인쇄의 ★ 버튼에 모입니다. 박스 위치는 여기서 바꿀 수 없습니다.
+      </p>
       {msg && <p className="text-[12px] text-[#D60051]">{msg}</p>}
       <div className="flex gap-2">
         <button onClick={() => setOpen(false)} disabled={busy}
           className="flex-1 h-11 rounded-lg border border-[#E3E1DE] text-[14px] text-[#2F3941]">취소</button>
         <button onClick={save} disabled={busy}
-          className="flex-1 h-11 rounded-lg bg-[#111111] text-white text-[14px] font-bold disabled:opacity-50">{busy ? '저장 중…' : '저장'}</button>
+          className="flex-1 h-11 rounded-lg bg-[#D60051] text-white text-[14px] font-bold disabled:opacity-50">{busy ? '저장 중…' : '저장하고 ★ 표시'}</button>
       </div>
     </div>
   )

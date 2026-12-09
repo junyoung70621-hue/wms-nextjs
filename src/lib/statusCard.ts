@@ -7,8 +7,6 @@ export const DEFAULT_TEMPLATE: CardTemplate = {
   labels: { rack: '렉No', box: 'BOX', mid: '분류', erp: 'ERP', name: '자재명', qty: '수량' },
   showQr: true, // 렉·박스가 있는 자재(자재센터)만 QR이 생김
 }
-// 현황표 '표시'(다시 뽑을 자재) 저장 키 — app_settings, 값 { ids: warehouse.id[] }
-export const marksKey = (center: string) => `status_card_marks:${center}`
 export const TEMPLATE_DB_MSG = 'DB 설정이 필요합니다 (db_migrations/status_card_template.sql 실행)'
 
 const str = (v: unknown, d: string) => (typeof v === 'string' ? v.trim().slice(0, 30) : d)

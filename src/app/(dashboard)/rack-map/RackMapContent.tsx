@@ -513,9 +513,9 @@ function RackDetailModal({ rackNo, label, items, terminals, focus, canEdit, onBo
 }
 
 // 박스 클릭 → 박스 내용물(품목 + 단말기 IH) 팝업
-function BoxContentModal({ rackNo, shelf, boxNo, items, terminals, onItemClick, onClose }: {
+function BoxContentModal({ rackNo, shelf, boxNo, items, terminals, onItemClick, onClose, markHref }: {
   rackNo: string; shelf: string; boxNo: string | null; items: Item[]; terminals: BoxTerminal[]
-  onItemClick: (it: Item) => void; onClose: () => void
+  onItemClick: (it: Item) => void; onClose: () => void; markHref: string | null
 }) {
   const ihList = terminalsForBox(items, terminals)
   const sorted = [...items].sort((a, b) => a.item_name.localeCompare(b.item_name, 'ko', { numeric: true }))
@@ -529,6 +529,12 @@ function BoxContentModal({ rackNo, shelf, boxNo, items, terminals, onItemClick, 
               <span>📦</span><span className="truncate">박스 {boxNo ?? '미지정'}</span>
             </div>
             <div className="text-[11px] text-[#8A949C] mt-0.5">랙 {rackNo} · 선반 {shelf}</div>
+            {/* 현황표 다시 뽑기 표시(품명·분류 바꾸기)는 QR 박스 화면에서 — 로그인 작업자도 그대로 사용 */}
+            {markHref && (
+              <a href={markHref} className="inline-block mt-1.5 text-[12px] font-semibold text-[#D60051] underline underline-offset-2">
+                ★ 현황표 다시 뽑기 (품명·분류 바꾸기)
+              </a>
+            )}
           </div>
           <button onClick={onClose} className="text-[#8A949C] hover:text-[#111111] text-lg leading-none flex-shrink-0">×</button>
         </div>
@@ -938,6 +944,9 @@ export default function RackMapContent({ user, qrBox = null }: { user: SessionUs
           terminals={terminals}
           onItemClick={it => setSelected(it)}
           onClose={() => setSelectedBox(null)}
+          markHref={isHub && canEdit && selectedBox.boxNo
+            ? `/box?${new URLSearchParams({ rack: selectedBox.rackNo, ...(selectedBox.shelf !== '미지정' ? { shelf: selectedBox.shelf } : {}), box: selectedBox.boxNo })}`
+            : null}
         />
       )}
 

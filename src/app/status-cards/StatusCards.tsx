@@ -24,8 +24,9 @@ const matches = (c: Card, t: string) => [c.item_name, c.erp_code, c.rack_no && `
 const norm = (q: string) => q.trim().toLowerCase().replace(/\s/g, '')
 const where = (c: Card) => (c.rack_no ? `렉${c.rack_no}${c.shelf ? `-${c.shelf}단` : ''}${c.box_no ? ` BOX${c.box_no}` : ''}` : '위치 없음')
 
-export default function StatusCards({ center, rack, racks, hasIds, cards, startIds, marks, template, dbReady, canEdit, origin }: {
-  center: string; rack: string | null; racks: string[]; hasIds: boolean; cards: Card[]; startIds: number[]; marks: number[]
+export default function StatusCards({ center, rack, racks, hasIds, cards, startIds, notes, markedOnly, template, dbReady, canEdit, origin }: {
+  center: string; rack: string | null; racks: string[]; hasIds: boolean; cards: Card[]; startIds: number[]
+  notes: Record<string, string>; markedOnly: boolean
   template: CardTemplate; dbReady: boolean; canEdit: boolean; origin: string
 }) {
   // 칸 = A4 한 장에 4칸. 처음엔 빈 4칸 → 빈 칸 눌러 자재를 넣음. 재고현황에서 골라 왔거나 렉을 정해 왔으면 그 자재로 채워 시작
@@ -35,10 +36,9 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
     while (start.length === 0 || start.length % 4) start.push(null)
     return start
   })
-  // 표시(북마크): 폰으로 다시 뽑을 자재를 표시 → 나중에 한꺼번에 카드에 넣어 인쇄. 서버 저장이라 기기 달라도 유지
-  const [marked, setMarked] = useState(() => new Set(marks))
-  const [markOpen, setMarkOpen] = useState(false)
-  const markedCards = cards.filter(c => marked.has(c.id))
+  // 표시(북마크): QR 화면에서 ★ 다시 뽑기로 표시(+메모) → 여기 ★ 버튼으로 그 카드만 쭉. 카드마다 ★로 켜고 끔
+  const [marked, setMarked] = useState(() => new Set(Object.keys(notes).map(Number)))
+  const markedCount = cards.filter(c => marked.has(c.id)).length
   // 빠르게 연달아 눌러도 서버 읽고-쓰기가 겹치지 않게 한 줄로 보냄. 화면은 바로 반영, 서버 값은 줄이 빌 때만 덮어씀
   const queue = useRef(Promise.resolve())
   const pending = useRef(0)
@@ -56,22 +56,10 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
       const j = await res?.json().catch(() => ({}))
       pending.current--
       if (!res?.ok) alert(j?.error ?? '표시 저장 실패 — 새로고침 후 다시 해 주세요')
-      if (res?.ok && pending.current === 0) setMarked(new Set(j.ids))
+      if (res?.ok && pending.current === 0) setMarked(new Set(Object.keys(j.notes).map(Number)))
     })
   }
-  function fillMarked() {
-    setSlots(s => {
-      const have = new Set(s.flatMap(c => (c ? [c.id] : [])))
-      const t = [...s]
-      for (const c of markedCards.filter(c => !have.has(c.id))) {
-        const i = t.indexOf(null)
-        if (i >= 0) t[i] = c; else t.push(c)
-      }
-      while (t.length % 4) t.push(null)
-      return t
-    })
-    setMarkOpen(false)
-  }
+  const markLink = `?${new URLSearchParams({ center, ...(markedOnly ? {} : { marked: '1' }) })}`
   const [picking, setPicking] = useState<number | null>(null)   // 채우는 중인 칸 번호
   const [tpl, setTpl] = useState(template)
   const [editing, setEditing] = useState(false)
@@ -104,15 +92,18 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
       <style>{CARD_CSS}</style>
       <div className="flex items-start justify-between gap-3 mb-4 print:hidden max-w-[297mm] mx-auto">
         <div>
-          <h1 className="text-[18px] font-bold text-[#111111]">{center} 현황표 카드{rack ? ` · 랙 ${rack}` : ''}{hasIds ? ' · 선택 자재' : ''}</h1>
+          <h1 className="text-[18px] font-bold text-[#111111]">{center} 현황표 카드{markedOnly ? ' · ★ 표시한 자재' : rack ? ` · 랙 ${rack}` : hasIds ? ' · 선택 자재' : ''}</h1>
           <p className="text-[13px] text-[#2F3941] mt-1">
             <b>빈 칸을 눌러 자재를 넣으세요.</b> 카드 {filled}장 · 인쇄 A4 {printSheets}장 (가로, <b>실제 크기 100%</b>) → 점선대로 4등분
           </p>
           <div className="flex flex-wrap items-center gap-1.5 mt-2">
-            {(canEdit || markedCards.length > 0) && (
-              <button onClick={() => setMarkOpen(o => !o)} className={`${tab(markOpen)} inline-flex items-center gap-1`}>
-                <Star size={13} fill={markedCards.length ? 'currentColor' : 'none'} /> 표시 {markedCards.length}
-              </button>
+            <a href={markLink} className={`${tab(markedOnly)} inline-flex items-center gap-1`}
+              title={markedOnly ? '표시만 보기 끄기' : '표시한 자재 카드만 쭉 채우기'}>
+              <Star size={13} fill={markedCount ? 'currentColor' : 'none'} /> {markedOnly ? '표시만 보는 중 (끄기)' : `표시한 자재 ${markedCount}`}
+            </a>
+            {markedOnly && canEdit && markedCount > 0 && (
+              <button onClick={() => { if (confirm(`표시 ${markedCount}개를 모두 지울까요? (인쇄를 마친 뒤에)`)) mark({ clear: true }) }}
+                className={tab(false)}>표시 모두 지우기</button>
             )}
             <button onClick={() => setSlots(s => [...s, null, null, null, null])} className={tab(false)}>+ 한 장 더 (4칸)</button>
             <button onClick={() => setEditing(e => !e)} className={tab(editing)}>{editing ? '글자 수정 중 (끝내기)' : '카드 글자 수정'}</button>
@@ -133,7 +124,7 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
             <ol className="mt-1.5 list-decimal space-y-1 pl-5 leading-relaxed">
               <li>A4 한 장에 카드 4칸이 있습니다. <b>빈 칸을 누르고</b> 자재명·ERP·렉·박스로 찾아 고르면 그 칸에 들어갑니다.</li>
               <li>목록에 없는 박스는 같은 창의 <b>직접 입력</b>에 렉·선반·박스·구분·분류·ERP·자재명을 넣으세요. 렉과 박스가 있으면 QR도 생깁니다.</li>
-              <li><b>표시</b>: 품명·분류를 바꿔 다시 뽑을 자재를 폰에서 별표로 표시해 두면, 나중에 PC에서 <b>표시한 자재 카드에 넣기</b>로 한꺼번에 인쇄합니다. 인쇄 후엔 <b>표시 모두 지우기</b>.</li>
+              <li><b>★ 표시</b>: 폰으로 박스 QR을 찍고 <b>현황표 다시 뽑기</b>에서 품명·분류를 고쳐 저장하면 별표가 붙습니다. 여기서 <b>★ 표시한 자재</b>를 누르면 그 카드만 쭉 채워집니다 (분홍 메모는 화면에만). 인쇄 후 <b>표시 모두 지우기</b>. 카드 왼쪽 위 ★로 하나씩 켜고 끌 수도 있습니다.</li>
               <li>카드를 빼려면 카드 오른쪽 위 <b>×</b>. 더 필요하면 <b>+ 한 장 더</b>. 렉 하나를 통째로 뽑으려면 <b>렉 한꺼번에 넣기</b>.</li>
               <li><b>카드 글자 수정</b>을 켜면 칸을 눌러 글자를 바로 고칠 수 있습니다 (이번 인쇄에만, 재고 데이터는 그대로).</li>
               <li>제목·칸 이름·QR 표시는 <b>양식 설정</b>에서 바꾸고 저장하면 이 센터 기본 양식이 됩니다.</li>
@@ -146,13 +137,6 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
         </div>
         <PrintButton />
       </div>
-
-      {markOpen && (
-        <MarkPanel cards={cards} marked={marked} markedCards={markedCards} canEdit={canEdit}
-          onToggle={c => mark(marked.has(c.id) ? { remove: [c.id] } : { add: [c.id] })}
-          onFill={fillMarked}
-          onClear={() => { if (confirm(`표시 ${markedCards.length}개를 모두 지울까요?`)) mark({ clear: true }) }} />
-      )}
 
       {panel && (
         <div className="print:hidden mb-4 max-w-[297mm] mx-auto bg-white border border-[#E3E1DE] rounded-[4px] p-4">
@@ -195,6 +179,13 @@ export default function StatusCards({ center, rack, racks, hasIds, cards, startI
                 <StatusCard c={c} tpl={tpl} editing={editing} />
                 <button type="button" onClick={() => setSlot(i, null)} aria-label="이 칸 비우기" title="이 칸 비우기"
                   className="x print:hidden">×</button>
+                {c.id > 0 && canEdit && (
+                  <button type="button" onClick={() => mark(marked.has(c.id) ? { remove: [c.id] } : { add: [c.id] })}
+                    aria-pressed={marked.has(c.id)} title={marked.has(c.id) ? '표시 끄기' : '다시 뽑기 표시'} className="star print:hidden">
+                    <Star size={16} fill={marked.has(c.id) ? 'currentColor' : 'none'} />
+                  </button>
+                )}
+                {marked.has(c.id) && notes[c.id] && <div className="memo print:hidden">{notes[c.id]}</div>}
               </div>
             ) : (
               <button type="button" key={i} onClick={() => setPicking(i)} className="cell blank">
@@ -283,50 +274,6 @@ function Picker({ cards, origin, onPick, onClose }: { cards: Card[]; origin: str
   )
 }
 
-// 표시 패널 (폰 기준): 찾아서 별표 → 표시 목록. 검색어 없으면 표시한 자재만 보여줌
-function MarkPanel({ cards, marked, markedCards, canEdit, onToggle, onFill, onClear }: {
-  cards: Card[]; marked: Set<number>; markedCards: Card[]; canEdit: boolean
-  onToggle: (c: Card) => void; onFill: () => void; onClear: () => void
-}) {
-  const [q, setQ] = useState('')
-  const t = norm(q)
-  const list = t ? cards.filter(c => matches(c, t)).slice(0, 50) : markedCards
-  return (
-    <div className="print:hidden mb-4 max-w-[297mm] mx-auto bg-white border border-[#E3E1DE] rounded-[4px] p-3 space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <b className="text-[13px] text-[#111111] mr-auto">다시 뽑을 자재 표시 {markedCards.length}개</b>
-        <button onClick={onFill} disabled={!markedCards.length}
-          className="h-9 px-3 rounded-[4px] bg-[#D60051] text-white text-[12px] font-bold disabled:opacity-50">표시한 자재 카드에 넣기</button>
-        {canEdit && (
-          <button onClick={onClear} disabled={!markedCards.length}
-            className={`${btn} h-9 border-[#E3E1DE] bg-white text-[#2F3941] disabled:opacity-50`}>표시 모두 지우기</button>
-        )}
-      </div>
-      {canEdit && (
-        <input value={q} onChange={e => setQ(e.target.value)} placeholder="자재명·ERP·렉·박스로 찾기"
-          className={`${input} h-10 w-full text-[14px]`} aria-label="표시할 자재 찾기" />
-      )}
-      <div className="max-h-[50vh] overflow-y-auto rounded border border-[#F1F1F0]">
-        {list.length === 0 ? (
-          <p className="p-3 text-[12px] text-[#8A949C]">{t ? '찾는 자재가 없습니다.' : '표시한 자재가 없습니다. 위에서 찾아 별표를 누르세요.'}</p>
-        ) : list.map(c => {
-          const on = marked.has(c.id)
-          return (
-            <button key={c.id} type="button" disabled={!canEdit} onClick={() => onToggle(c)} aria-pressed={on}
-              className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left border-b border-[#F6F6F7] hover:bg-[#FCEEF3] disabled:cursor-default">
-              <Star size={18} className={on ? 'text-[#D60051] shrink-0' : 'text-[#C2C7CC] shrink-0'} fill={on ? 'currentColor' : 'none'} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-semibold text-[#111111] truncate">{c.item_name || '(자재명 없음)'}</span>
-                <span className="block text-[11px] text-[#5A666F]">{where(c)}{c.category_mid ? ` · ${c.category_mid}` : ''}{c.erp_code ? ` · ${c.erp_code}` : ''}</span>
-              </span>
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
 // 카드 1장 (A6 칸 안 사방 6mm 여백). 흑백 인쇄 기준: 항목칸 회색, 버스=검정 반전 / 택시=굵은 테두리
 function StatusCard({ c, tpl, editing }: { c: Card; tpl: CardTemplate; editing: boolean }) {
   const name = c.item_name ?? ''
@@ -393,6 +340,12 @@ const CARD_CSS = `
 .slot { position:relative; display:flex } .slot > .cell { flex:1 }
 .slot .x { position:absolute; top:2mm; right:2mm; width:8mm; height:8mm; border-radius:50%; background:#111; color:#fff; font-size:14pt; line-height:1; cursor:pointer }
 .slot .x:hover { background:#D60051 } .slot .x:focus-visible { outline:2px solid #D60051; outline-offset:2px }
+.slot .star { position:absolute; top:2mm; left:2mm; width:8mm; height:8mm; border-radius:50%; background:#fff; color:#D60051;
+  border:1px solid #D60051; display:flex; align-items:center; justify-content:center; cursor:pointer }
+.slot .star[aria-pressed="false"] { color:#9A9A9A; border-color:#C2C7CC }
+.slot .memo { position:absolute; left:12mm; right:12mm; top:2mm; padding:1mm 2mm; background:#FCEEF3; border:1px solid #F4A3BF;
+  color:#A3003D; font-size:9pt; line-height:1.3; border-radius:1mm; white-space:pre-wrap; max-height:14mm; overflow:auto }
+@media print { .slot .star, .slot .memo { display:none } }
 .cell.blank { align-items:center; justify-content:center; background:#fff; cursor:pointer; border:0; font:inherit }
 .cell.blank span { border:0.6mm dashed #C2C7CC; border-radius:1.2mm; width:100%; height:100%; display:flex; align-items:center; justify-content:center; font-size:14pt; font-weight:700; color:#8A949C }
 .cell.blank:hover span, .cell.blank:focus-visible span { border-color:#D60051; color:#D60051; background:#FCEEF3 } .cell.blank:focus-visible { outline-color:#D60051 }

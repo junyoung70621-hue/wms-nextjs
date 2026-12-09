@@ -7,6 +7,10 @@ import { supabase } from './supabase'
 // 박스 QR 화면 전용 세션 — 4자리 PIN(QR_PIN env)으로 열림, 박스 조회·수량 증감·품명/ERP/분류 수정 허용 (위치 변경 불가)
 type QrSession = { userId?: string }
 
+// PIN 사용 여부. 2026-12-09 사용자 요청으로 일단 끔 → QR 찍으면 작업자만 고르고 바로 사용. 다시 켜려면 true
+// 꺼져 있으면 QR 주소(렉·박스)만 알면 누구나 자재센터 직원 이름으로 수량·정보를 바꿀 수 있음
+export const QR_PIN_REQUIRED = false
+
 export async function getQrSession() {
   return getIronSession<QrSession>(await cookies(), {
     password: process.env.SESSION_SECRET!,

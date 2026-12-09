@@ -1,14 +1,17 @@
 import { NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
-import { boxActor } from '@/lib/qrSession'
+import { boxActor, QR_PIN_REQUIRED } from '@/lib/qrSession'
 import { applyStockDelta } from '@/lib/stock'
+import { readMarks, updateMarks } from '@/lib/statusCardMarks'
+
+const HUB = '자재센터'
 
 const isLevel = (s: string | null) => !!s && Number.isInteger(Number(s)) && Number(s) >= 1
 
 // GET ?rack=&shelf=&box= : 자재센터 박스 내용물 (PIN 세션 또는 자재센터 로그인)
 export async function GET(request: Request) {
   const actor = await boxActor()
-  if (!actor) return NextResponse.json({ error: 'PIN 필요' }, { status: 401 })
+  if (!actor) return NextResponse.json({ error: '작업자 선택 필요', pin: QR_PIN_REQUIRED }, { status: 401 })
 
   const sp = new URL(request.url).searchParams
   const rack = sp.get('rack'), shelf = sp.get('shelf'), box = sp.get('box')
@@ -23,10 +26,15 @@ export async function GET(request: Request) {
   const items = (data ?? [])
     .filter(i => shelf ? Number(i.shelf) === Number(shelf) : !isLevel(i.shelf))
     .sort((a, b) => a.item_name.localeCompare(b.item_name, 'ko', { numeric: true }))
-  return NextResponse.json({ actor: actor.name, viaLogin: !!actor.viaLogin, items })
+  // 현황표 다시 뽑기 표시 (note = 표시됨, 값은 메모)
+  const marks = await readMarks(HUB).catch(() => ({} as Record<string, string>))
+  return NextResponse.json({
+    actor: actor.name, viaLogin: !!actor.viaLogin,
+    items: items.map(i => ({ ...i, note: marks[i.id] ?? null })),
+  })
 }
 
-// PATCH {id, delta}: 수량 증감 / {id, info}: 품명·ERP·분류 수정 (자재센터·단말기 외 자재만)
+// PATCH {id, delta}: 수량 증감 / {id, info}: 품명·ERP·분류 수정 / {id, mark, note?}: 현황표 다시 뽑기 표시 (자재센터·단말기 외 자재만)
 export async function PATCH(request: Request) {
   const actor = await boxActor()
   if (!actor) return NextResponse.json({ error: 'PIN 필요' }, { status: 401 })
@@ -39,6 +47,16 @@ export async function PATCH(request: Request) {
     .select('location, category_mid, quantity, item_name, erp_code').eq('id', id).maybeSingle()
   if (e0) return NextResponse.json({ error: '불러오기 실패 — 잠시 후 다시 시도해 주세요' }, { status: 500 })
   if (!item || item.location !== '자재센터') return NextResponse.json({ error: '자재센터 자재가 아닙니다' }, { status: 403 })
+
+  // 표시 {id, mark: true, note} 켜기(메모 저장) / {id, mark: false} 끄기 — 현황표 카드만이라 단말기도 가능
+  if (typeof body.mark === 'boolean') {
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : ''
+    try {
+      await updateMarks(HUB, actor.name, m => { if (body.mark) m[id] = note; else delete m[id] })
+    } catch { return NextResponse.json({ error: '표시 저장 실패 — 잠시 후 다시 시도해 주세요' }, { status: 500 }) }
+    return NextResponse.json({ ok: true })
+  }
+
   if (item.category_mid === '단말기') return NextResponse.json({ error: '단말기는 IH 단위로 관리합니다 (로그인 후 자재창고 지도)' }, { status: 403 })
 
   // 정보 수정 {id, info:{item_name?, erp_code?, category_mid?}} — 품명·ERP·분류만, 보낸 칸만. 위치(렉·선반·박스)는 못 바꿈
