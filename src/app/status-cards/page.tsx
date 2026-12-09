@@ -4,7 +4,8 @@ import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
 import { getViewableCenters } from '@/constants/centers'
 import { isMissingTable } from '@/lib/field'
-import { canEditTemplate, normalizeTemplate, DEFAULT_TEMPLATE, type CardTemplate } from '@/lib/statusCard'
+import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
+import { canEditTemplate, normalizeTemplate, marksKey, DEFAULT_TEMPLATE, type CardTemplate } from '@/lib/statusCard'
 import StatusCards, { type Card } from './StatusCards'
 
 // 자재창고 현황표 카드 인쇄 (A6, A4 가로 2×2). 재고현황 '현황표 인쇄' / 자재창고지도에서 진입
@@ -33,10 +34,14 @@ export default async function StatusCardsPage({ searchParams }: { searchParams: 
   const rack = one(sp.rack)?.trim() || null
   const ids = (one(sp.ids) ?? '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 3000)
 
+  // 표시(다시 뽑을 자재) — 선택 자재로 들어와도 표시한 자재는 같이 불러 둠
+  const { data: mk } = await getSupabaseAdmin().from('app_settings').select('value').eq('key', marksKey(center)).maybeSingle()
+  const marks: number[] = Array.isArray(mk?.value?.ids) ? mk.value.ids : []
+
   let q = supabase.from('warehouse')
     .select('id, rack_no, shelf, box_no, item_name, category_large, category_mid, erp_code')
     .eq('location', center)
-  if (ids.length) q = q.in('id', ids)
+  if (ids.length) q = q.in('id', [...new Set([...ids, ...marks])])
   const [{ data, error }, { template, dbReady }] = await Promise.all([q, loadTemplate(center)])
   if (error) return <div className="p-6 text-[13px] text-[#D60051]">불러오기 실패: {error.message}</div>
 
@@ -45,9 +50,11 @@ export default async function StatusCardsPage({ searchParams }: { searchParams: 
     rack_no: r.rack_no?.trim() || null, shelf: r.shelf?.trim() || null, box_no: String(r.box_no ?? '').trim() || null,
   })).sort((a, b) => cmp(a.rack_no, b.rack_no) || cmp(a.shelf, b.shelf) || cmp(a.box_no, b.box_no) || cmp(a.item_name, b.item_name))
   const racks = [...new Set(all.map(r => r.rack_no).filter(Boolean) as string[])]
-  const rows = rack ? all.filter(r => r.rack_no === rack) : all
+  // 처음 채울 카드: 선택 자재 / 렉 전부 / 없으면 빈 칸
+  const idSet = new Set(ids)
+  const startIds = all.filter(r => (ids.length ? idSet.has(r.id) : rack ? r.rack_no === rack : false)).map(r => r.id)
 
-  const cards: Card[] = await Promise.all(rows.map(async r => {
+  const cards: Card[] = await Promise.all(all.map(async r => {
     let svg: string | null = null
     if (r.rack_no && r.box_no) {
       const p = new URLSearchParams({ rack: r.rack_no, ...(r.shelf ? { shelf: r.shelf } : {}), box: r.box_no })
@@ -58,7 +65,7 @@ export default async function StatusCardsPage({ searchParams }: { searchParams: 
 
   return (
     <StatusCards
-      center={center} rack={rack} racks={racks} hasIds={ids.length > 0} cards={cards}
+      center={center} rack={rack} racks={racks} hasIds={ids.length > 0} cards={cards} startIds={startIds} marks={marks}
       template={template} dbReady={dbReady} canEdit={canEditTemplate(u, center)} origin={ORIGIN}
     />
   )
