@@ -90,7 +90,7 @@ function getMenuSections(user: SessionUser | null): Section[] {
   // 자재창고 지도: 관리자/자재파트 + 자체 창고가 없는 센터(고객지원사업부)는 자재센터 지도 열람
   if (isAdmin || isMaterials || (!isGuest && (NO_WAREHOUSE.has(center) || center === '자재센터')))
     utilItems.push({ href: '/rack-map', label: '자재창고 지도', icon: Map })
-  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장
+  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장·센터원
   if (fieldManageableCenters(role, center).length)
     utilItems.push({ href: '/field-qr', label: '현장 차량 QR', icon: QrCode })
   if (isAdmin) {

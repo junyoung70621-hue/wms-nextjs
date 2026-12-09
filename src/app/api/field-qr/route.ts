@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
 import { manageableCenters, newToken, isMissingTable, DB_SETUP_MSG } from '@/lib/field'
+import { canReissueCenterQr } from '@/constants/centers'
 
 // 현장 QR 관리 (관리자 / 버스센터 센터장): 센터 창고 QR + 현장직원(이름) 차량 QR + 차량 재고 조회
 async function auth(center: string | null) {
@@ -9,7 +10,7 @@ async function auth(center: string | null) {
   const centers = manageableCenters(u)
   if (!centers.length) return { error: NextResponse.json({ error: '권한 없음' }, { status: 403 }) }
   const c = center && centers.includes(center) ? center : centers[0]
-  return { centers, center: c }
+  return { centers, center: c, canReissueCenter: canReissueCenterQr(u!.role) }
 }
 const fail = (e: { code?: string; message?: string }) =>
   NextResponse.json({ error: isMissingTable(e) ? DB_SETUP_MSG : e.message }, { status: 500 })
@@ -61,7 +62,7 @@ export async function GET(request: Request) {
   }
 
   return NextResponse.json({
-    centers: a.centers, center: a.center,
+    centers: a.centers, center: a.center, canReissueCenter: a.canReissueCenter,
     centerQr: rows!.find(r => r.kind === 'center'),
     staff: rows!.filter(r => r.kind === 'staff').map(r => ({ ...r, vehicle: vehicle.get(r.id) ?? [] })),
     items: [...items.values()].sort((x, y) => x.item_name.localeCompare(y.item_name, 'ko', { numeric: true })),
@@ -87,7 +88,7 @@ async function target(id: unknown) {
   const a = await auth(row.center)
   if ('error' in a && a.error) return { error: a.error }
   if (a.center !== row.center) return { error: NextResponse.json({ error: '권한 없음' }, { status: 403 }) }
-  return { row, error: undefined }
+  return { row, canReissueCenter: a.canReissueCenter, error: undefined }
 }
 
 // PATCH {id, action: 'reissue' | 'deactivate' | 'activate' | 'rename', name?}
@@ -96,6 +97,7 @@ export async function PATCH(request: Request) {
   const { id, action, name } = await request.json().catch(() => ({}))
   const t = await target(id)
   if (t.error) return t.error
+  if (t.row.kind === 'center' && !t.canReissueCenter) return NextResponse.json({ error: '권한 없음' }, { status: 403 })
 
   const n = typeof name === 'string' ? name.trim() : ''
   if (action === 'rename' && (t.row.kind !== 'staff' || !n || n.length > 20)) {

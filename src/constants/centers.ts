@@ -9,11 +9,14 @@ export const CENTERS = [
 /** 버스 센터: 버스 단말현황·Teams 알림·센터 간 이동·버스설치자재 요청 대상 */
 export const BUS_CENTERS = ['강서센터', '강북센터', '강동센터', '강남센터', '인천센터']
 
-/** 현장 차량 QR 관리 가능 센터: 관리자·자재파트 = 버스센터 전체, 버스센터 센터장 = 본인 센터 */
+/** 현장 차량 QR 관리 가능 센터: 관리자·자재파트 = 버스센터 전체, 버스센터 센터장·센터원 = 본인 센터 */
 export function fieldManageableCenters(role: string, center: string): string[] {
   if (role === 'admin' || role === 'materials') return [...BUS_CENTERS]
-  return role === 'manager' && BUS_CENTERS.includes(center) ? [center] : []
+  return (role === 'manager' || role === 'user') && BUS_CENTERS.includes(center) ? [center] : []
 }
+
+/** 창고 QR 재발급(센터 창고 QR 무효화)은 센터원 제외 */
+export const canReissueCenterQr = (role: string) => role !== 'user'
 
 /** 택시단말기 현황 비노출 센터 (버스 센터 + 대전센터). 관리자는 예외 */
 export const NO_TAXI_TERMINAL = new Set([...BUS_CENTERS, '대전센터'])

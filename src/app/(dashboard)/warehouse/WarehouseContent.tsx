@@ -1508,7 +1508,7 @@ export default function WarehouseContent({ user, initialTab }: { user: SessionUs
   const [invNonce, setInvNonce] = useState(0)   // 관리자 삭제 후 재고 탭 강제 갱신
   const isAdmin  = user.role === 'admin'
   const isGuest  = user.role === 'guest'
-  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장
+  // 현장 차량 QR 관리: 관리자·자재파트 / 버스센터 센터장·센터원
   const canField = fieldManageableCenters(user.role, user.assigned_center ?? user.center).length > 0
 
   // 탑바 처리대기(이동)에서 ?tab=transfers 로 들어오면 해당 탭으로 시작 (유효한 탭만)

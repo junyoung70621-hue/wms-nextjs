@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 type Qr = { id: number; name: string | null; token: string; active: boolean }
 type Staff = Qr & { vehicle: { item_id: number; item_name: string; quantity: number }[] }
 type MatrixItem = { item_id: number; item_name: string; center_qty: number; held: number }
-type Data = { centers: string[]; center: string; centerQr: Qr; staff: Staff[]; items: MatrixItem[] }
+type Data = { centers: string[]; center: string; canReissueCenter: boolean; centerQr: Qr; staff: Staff[]; items: MatrixItem[] }
 type Log = { action: keyof typeof ACTION; item_name: string | null; quantity: number; created_at: string; peer_name?: string | null }
 
 const ACTION = { load: '가져가기', return: '반납', use: 'A/S 사용', give: '넘김', receive: '받음' } as const
@@ -95,10 +95,12 @@ export default function FieldQrContent() {
             className="h-8 px-3 inline-flex items-center text-[12px] rounded-md bg-[#111111] text-white font-semibold hover:bg-[#2F3941]">
             차량 QR 라벨 인쇄
           </a>
-          <button disabled={busy} className={btn + ' h-8'}
-            onClick={() => patch(d.centerQr, 'reissue', '창고 QR을 재발급하면 기존에 붙인 QR은 더 이상 쓸 수 없습니다. 계속할까요?')}>
-            창고 QR 재발급
-          </button>
+          {d.canReissueCenter && (
+            <button disabled={busy} className={btn + ' h-8'}
+              onClick={() => patch(d.centerQr, 'reissue', '창고 QR을 재발급하면 기존에 붙인 QR은 더 이상 쓸 수 없습니다. 계속할까요?')}>
+              창고 QR 재발급
+            </button>
+          )}
         </div>
       </div>
 
