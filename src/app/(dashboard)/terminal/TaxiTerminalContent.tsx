@@ -1303,6 +1303,51 @@ function useDriverOptions(): string[] {
   return opts
 }
 
+// 양품출고 소모품 한 품목 → 창고에서 뺄 자재센터 자재(박스) 고르기. 0 = 창고에 없는 품목(차감 안 함)
+interface GiveBox { id: number; item_name: string; quantity: number | null; rack_no: string | null; shelf: string | null; box_no: string | null }
+const boxLabel = (b: GiveBox) => `${b.item_name}${[b.rack_no, b.shelf, b.box_no].some(Boolean) ? ` (${[b.rack_no, b.shelf, b.box_no].filter(Boolean).join('-')})` : ''} · 재고 ${b.quantity ?? 0}`
+function GiveBoxPicker({ item, qty, pick, onPick }: { item: string; qty: number; pick: GiveBox | 0 | undefined; onPick: (p: GiveBox | 0) => void }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [rows, setRows] = useState<GiveBox[] | null>(null)
+  async function search() {
+    if (!q.trim()) return
+    const d = await fetch(`/api/warehouse?${new URLSearchParams({ center: '자재센터', q: q.trim() })}`).then(r => r.json()).catch(() => ({}))
+    setRows(d.data ?? [])
+  }
+  const short = pick && (pick.quantity ?? 0) < qty
+  return (
+    <div className="text-[12px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="font-semibold">{item} {qty}개</span>
+        <span className="text-[#8A949C]">←</span>
+        {pick === undefined ? <span className="text-[#D60051]">자재 미선택</span>
+          : pick === 0 ? <span className="text-[#5A666F]">창고에 없음 (차감 안 함)</span>
+          : <span className={short ? 'text-[#D60051]' : 'text-[#2F3941]'}>{boxLabel(pick)}{short && ' — 재고 부족'}</span>}
+        <button type="button" className="text-[11px] text-[#0C7A57] underline" onClick={() => { setOpen(!open); if (!q) setQ(item) }}>{open ? '닫기' : pick === undefined ? '고르기' : '바꾸기'}</button>
+      </div>
+      {open && (
+        <div className="mt-1 ml-2 space-y-1">
+          <div className="flex gap-1.5">
+            <Input className="h-7 text-[12px] w-48" placeholder="자재 검색 (자재센터)" value={q} onChange={e => setQ(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); search() } }} />
+            <Button type="button" variant="outline" className="h-7 text-[11px]" onClick={search}>검색</Button>
+            <Button type="button" variant="outline" className="h-7 text-[11px]" onClick={() => { onPick(0); setOpen(false) }}>창고에 없음</Button>
+          </div>
+          {rows && (rows.length ? (
+            <div className="max-h-40 overflow-y-auto rounded border border-[#E3E1DE]">
+              {rows.map(r => (
+                <button type="button" key={r.id} onClick={() => { onPick(r); setOpen(false) }}
+                  className="block w-full border-b border-[#F1F1F0] px-2 py-1 text-left hover:bg-[#F6F6F7]">{boxLabel(r)}</button>
+              ))}
+            </div>
+          ) : <div className="text-[11px] text-[#8A949C]">검색 결과 없음</div>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // 양품출고 패널 (담당기사 일괄)
 function OutboundPanel({ onSaved }: { onSaved: () => void }) {
   const DRIVER_OPTIONS = useDriverOptions()
@@ -1321,11 +1366,18 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
   // 같이 줄 소모품 = 기사 앱 전달 화면 품목 (납품확인서 줄은 자재사이트에서 고친 목록)
   const [giveList, setGiveList] = useState<GiveItem[]>(() => giveItems(CONFIRM_DEFAULT_ITEMS))
   const [give, setGive] = useState<Record<string, string>>({})
+  // 품목 → 창고에서 뺄 자재센터 자재(박스). 0 = 창고에 없는 품목(차감 안 함). 서버가 마지막 선택을 기억
+  const [picks, setPicks] = useState<Record<string, GiveBox | 0>>({})
   useEffect(() => {
     fetch('/api/taxi/confirm-items').then(r => r.json()).then(d => { if (Array.isArray(d.items)) setGiveList(giveItems(d.items)) }).catch(() => {})
+    fetch('/api/taxi/materials?picks=1').then(r => r.json()).then(d => { if (d.picks) setPicks(d.picks) }).catch(() => {})
   }, [])
   const canGive = !!driver && driver !== '추가출고'
-  const gives = canGive ? giveList.filter(i => Number(give[i.name]) > 0).map(i => ({ item_name: i.name, qty: Number(give[i.name]) })) : []
+  const gives = canGive ? giveList.filter(i => Number(give[i.name]) > 0).map(i => {
+    const p = picks[i.name]
+    return { item_name: i.name, qty: Number(give[i.name]), warehouse_id: p === 0 ? 0 : p?.id }
+  }) : []
+  const unpicked = gives.filter(g => g.warehouse_id === undefined).map(g => g.item_name)
 
   const classified = useMemo(() => ids.map(id => ({ id, device: classifyTaxi(id) })), [ids])
   const invalid = classified.filter(c => c.device === '미분류').length
@@ -1351,11 +1403,14 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
     const d = await r.json().catch(() => ({}))
     if (!r.ok) throw new Error(d.error ?? '소모품 저장 실패')
     setGive({})
-    return `소모품 ${d.count}개 전달`
+    // 창고 재고가 줄었으니 고른 자재의 재고 표시 새로
+    fetch('/api/taxi/materials?picks=1').then(r => r.json()).then(d => { if (d.picks) setPicks(d.picks) }).catch(() => {})
+    return `소모품 ${d.count}개 전달${d.deducted ? ` (창고 ${d.deducted}개 차감)` : ''}`
   }
 
   async function save() {
     if (!driver.trim()) { setMsg('담당기사를 입력하세요.'); return }
+    if (unpicked.length) { setMsg(`창고에서 뺄 자재를 고르세요: ${unpicked.join(', ')}`); return }
     if (!ids.length) {
       if (!gives.length) { setMsg('단말기ID가 없습니다.'); return }
       setBusy(true); setMsg('')
@@ -1440,7 +1495,7 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
           <summary className="cursor-pointer font-semibold text-[#2F3941]">
             소모품도 같이 주기{gives.length > 0 && <span className="text-[#0C7A57]"> · {gives.reduce((s, g) => s + g.qty, 0)}개</span>}
           </summary>
-          <p className="mt-1 text-[11px] text-[#8A949C]">기사 앱 전달 화면의 품목 그대로입니다. 준 수량은 기사 보유 소모품에 더해지고, 기사가 대리점에 전달하면 빠집니다. 창고 재고는 바뀌지 않습니다.</p>
+          <p className="mt-1 text-[11px] text-[#8A949C]">기사 앱 전달 화면의 품목 그대로입니다. 준 수량은 기사 보유 소모품에 더해지고, 기사가 대리점에 전달하면 빠집니다. 창고 재고는 품목마다 고른 자재센터 자재에서 차감됩니다(한 번 고르면 기억).</p>
           {[...new Set(giveList.map(i => i.group))].map(g => (
             <div key={g} className="mt-1.5">
               <div className="text-[11px] font-semibold text-[#5A666F]">{g}</div>
@@ -1456,6 +1511,15 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
               </div>
             </div>
           ))}
+          {gives.length > 0 && (
+            <div className="mt-2 border-t border-[#F1F1F0] pt-1.5 space-y-1">
+              <div className="text-[11px] font-semibold text-[#5A666F]">창고에서 뺄 자재 (자재센터)</div>
+              {gives.map(g => (
+                <GiveBoxPicker key={g.item_name} item={g.item_name} qty={g.qty} pick={picks[g.item_name]}
+                  onPick={p => setPicks(v => ({ ...v, [g.item_name]: p }))} />
+              ))}
+            </div>
+          )}
         </details>
       )}
 
