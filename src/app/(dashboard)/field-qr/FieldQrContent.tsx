@@ -67,6 +67,7 @@ export default function FieldQrContent() {
 
   const activeStaff = d.staff.filter(s => s.active)
   const cols = d.staff.filter(s => s.active || s.vehicle.length) // 현황표 열: 사용 중 + 중지됐지만 차량에 남은 직원
+  const cs = d.qrAdmin ? 5 : 4 // 직원표 열 수 (센터원은 '관리' 열 없음)
   const qtyOf = (s: Staff, itemId: number) => s.vehicle.find(v => v.item_id === itemId)?.quantity ?? 0
 
   return (
@@ -119,7 +120,7 @@ export default function FieldQrContent() {
             {label}
           </button>
         ))}
-        {view === 'staff' && (
+        {view === 'staff' && d.qrAdmin && (
           <form className="ml-auto mb-1.5 flex gap-1.5" onSubmit={e => { e.preventDefault(); addStaff() }}>
             <Input value={name} onChange={e => setName(e.target.value)} placeholder="직원 이름" className="h-8 w-32 text-[12px]" />
             <button disabled={busy || !name.trim()} className="h-8 px-3 text-[12px] rounded-md bg-[#111111] text-white disabled:opacity-50">직원 추가</button>
@@ -134,12 +135,12 @@ export default function FieldQrContent() {
               <tr>
                 <th className={th}>이름</th><th className={th}>상태</th>
                 <th className={th + ' text-right'}>차량 재고</th><th className={th}>차량에 실린 자재</th>
-                <th className={th + ' text-right'}>관리</th>
+                {d.qrAdmin && <th className={th + ' text-right'}>관리</th>}
               </tr>
             </thead>
             <tbody>
               {d.staff.length === 0 && (
-                <tr><td colSpan={5} className={td + ' text-center text-[#8A949C] py-6'}>등록된 현장직원이 없습니다. 오른쪽 위에서 이름을 추가하세요.</td></tr>
+                <tr><td colSpan={cs} className={td + ' text-center text-[#8A949C] py-6'}>등록된 현장직원이 없습니다.{d.qrAdmin && ' 오른쪽 위에서 이름을 추가하세요.'}</td></tr>
               )}
               {d.staff.map(s => {
                 const total = s.vehicle.reduce((a, v) => a + v.quantity, 0)
@@ -160,7 +161,7 @@ export default function FieldQrContent() {
                       <td className={td + ' whitespace-normal text-[11px] text-[#2F3941] min-w-[220px]'}>
                         {s.vehicle.length ? s.vehicle.map(v => `${v.item_name} ${v.quantity}`).join(' · ') : <span className="text-[#8A949C]">-</span>}
                       </td>
-                      <td className={td + ' text-right'}>
+                      {d.qrAdmin && <td className={td + ' text-right'}>
                         <div className="inline-flex gap-1">
                           <button disabled={busy} className={btn} onClick={() => rename(s)}>이름 수정</button>
                           {s.active && <button disabled={busy} className={btn} onClick={() => patch(s, 'reissue', `${s.name} 차량 QR을 재발급할까요? 기존 QR은 쓸 수 없게 됩니다.`)}>재발급</button>}
@@ -170,11 +171,11 @@ export default function FieldQrContent() {
                           </button>
                           <button disabled={busy} className={btn + ' text-[#D60051]'} onClick={() => remove(s)}>삭제</button>
                         </div>
-                      </td>
+                      </td>}
                     </tr>
                     {open === s.id && (
                       <tr>
-                        <td colSpan={5} className="bg-[#FAFAFA] px-6 py-3 border-b border-[#E3E1DE]">
+                        <td colSpan={cs} className="bg-[#FAFAFA] px-6 py-3 border-b border-[#E3E1DE]">
                           <div className="text-[11px] font-bold text-[#5A666F] mb-1.5">최근 이력 (50건)</div>
                           {!logs ? <div className="text-[11px] text-[#8A949C]">불러오는 중…</div>
                             : logs.length === 0 ? <div className="text-[11px] text-[#8A949C]">이력이 없습니다.</div>

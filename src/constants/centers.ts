@@ -15,7 +15,7 @@ export function fieldManageableCenters(role: string, center: string): string[] {
   return (role === 'manager' || role === 'user') && BUS_CENTERS.includes(center) ? [center] : []
 }
 
-/** 현장 QR 인쇄·창고 QR 재발급은 센터원 제외 (센터원은 창고 QR 화면 열기만) */
+/** 현장 QR 인쇄·재발급·직원 추가/관리는 센터원 제외 (센터원은 열람·창고 QR 화면 열기만) */
 export const fieldQrAdmin = (role: string) => role !== 'user'
 
 /** 택시단말기 현황 비노출 센터 (버스 센터 + 대전센터). 관리자는 예외 */

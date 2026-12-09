@@ -74,6 +74,7 @@ export async function POST(request: Request) {
   const { center, name } = await request.json().catch(() => ({}))
   const a = await auth(center)
   if ('error' in a) return a.error
+  if (!a.qrAdmin) return NextResponse.json({ error: '권한 없음' }, { status: 403 })
   const n = typeof name === 'string' ? name.trim() : ''
   if (!n || n.length > 20) return NextResponse.json({ error: '이름을 입력해 주세요 (20자 이내)' }, { status: 400 })
   const { error } = await supabase.from('field_qr').insert({ kind: 'staff', center: a.center, name: n, token: newToken() })
@@ -87,8 +88,9 @@ async function target(id: unknown) {
   if (!row) return { error: NextResponse.json({ error: '대상 없음' }, { status: 404 }) }
   const a = await auth(row.center)
   if ('error' in a && a.error) return { error: a.error }
-  if (a.center !== row.center) return { error: NextResponse.json({ error: '권한 없음' }, { status: 403 }) }
-  return { row, qrAdmin: a.qrAdmin, error: undefined }
+  // 센터원(qrAdmin 아님)은 QR·직원 수정/삭제 불가
+  if (a.center !== row.center || !a.qrAdmin) return { error: NextResponse.json({ error: '권한 없음' }, { status: 403 }) }
+  return { row, error: undefined }
 }
 
 // PATCH {id, action: 'reissue' | 'deactivate' | 'activate' | 'rename', name?}
@@ -97,7 +99,6 @@ export async function PATCH(request: Request) {
   const { id, action, name } = await request.json().catch(() => ({}))
   const t = await target(id)
   if (t.error) return t.error
-  if (t.row.kind === 'center' && !t.qrAdmin) return NextResponse.json({ error: '권한 없음' }, { status: 403 })
 
   const n = typeof name === 'string' ? name.trim() : ''
   if (action === 'rename' && (t.row.kind !== 'staff' || !n || n.length > 20)) {
