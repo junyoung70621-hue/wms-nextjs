@@ -1,20 +1,16 @@
 import { NextResponse } from 'next/server'
 import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireTaxiUser } from '@/lib/taxiAuth'
+import { CONFIRM_DEFAULT_ITEMS, type ConfirmItem } from '@/lib/taxiGiveItems'
 
 // 납품확인서 소모품 줄 — 기사 앱이 확인서 엑셀 G열(14줄)과 기사 앱 '납품확인서 소모품' 입력 칸에 씀
 // app_settings('taxi_confirm_items') = { items: [{ name, split? }] }  split = 한 줄을 신규 / 재활용 칸으로 나눔
-// 기본값 = 기사 앱(wms-nextjs2) src/lib/confirmItems.ts 의 DEFAULT_ITEMS 와 같게
+// 기본값 = src/lib/taxiGiveItems.ts (기사 앱 src/lib/confirmItems.ts 의 DEFAULT_ITEMS 와 같게)
 const KEY = 'taxi_confirm_items'
 const ROWS = 14   // 양식의 소모품 칸 수. 넘는 품목은 확인서 '기타 소모품자재' 칸에 적힘
 const MAX = 40
-type Item = { name: string; split?: boolean }
-const DEFAULT_ITEMS: Item[] = [
-  { name: 'T300 메인케이블' }, { name: '전원케이블', split: true }, { name: '백케이스커버' }, { name: '보조브라켓' },
-  { name: '프린트커버' }, { name: '신형듀얼락' }, { name: '프린터 롤러' }, { name: '리어커버 폼' },
-  { name: 'T600 메인케이블' }, { name: 'T600 GPS' }, { name: 'T600 프린터 케이블' }, { name: '미터기 전원 연장 케이블' },
-  { name: 'T600 빈차등 케이블' }, { name: 'T600 Y자 전원 분기 케이블' },
-]
+type Item = ConfirmItem
+const DEFAULT_ITEMS = CONFIRM_DEFAULT_ITEMS
 // 확인서의 다른 칸(패드·LG 표·T600 프린터)으로 가는 이름 → 소모품 줄로 쓰면 수량이 그 칸으로 가 버림
 const RESERVED = new Set(['패드', '텔라딘TX401', '텔라딘TX500', '텔라딘TX700', '에이엠AS', 'T600프린터단말기'])
 const key = (s: string) => s.replace(/[\s:：]/g, '').toUpperCase()

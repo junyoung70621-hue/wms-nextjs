@@ -24,6 +24,7 @@ import {
   TAXI_DEVICE_ORDER, DRIVER_PRIORITY,
   type TaxiMovement, type TaxiDelivery, type TaxiStatus, type DriverGroup,
 } from '@/lib/taxiTracking'
+import { giveItems, CONFIRM_DEFAULT_ITEMS, type GiveItem } from '@/lib/taxiGiveItems'
 
 // ── 날짜 유틸 (KST) ────────────────────────────────────────────────────────────
 function kstToday(): string {
@@ -1317,6 +1318,14 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
+  // 같이 줄 소모품 = 기사 앱 전달 화면 품목 (납품확인서 줄은 자재사이트에서 고친 목록)
+  const [giveList, setGiveList] = useState<GiveItem[]>(() => giveItems(CONFIRM_DEFAULT_ITEMS))
+  const [give, setGive] = useState<Record<string, string>>({})
+  useEffect(() => {
+    fetch('/api/taxi/confirm-items').then(r => r.json()).then(d => { if (Array.isArray(d.items)) setGiveList(giveItems(d.items)) }).catch(() => {})
+  }, [])
+  const canGive = !!driver && driver !== '추가출고'
+  const gives = canGive ? giveList.filter(i => Number(give[i.name]) > 0).map(i => ({ item_name: i.name, qty: Number(give[i.name]) })) : []
 
   const classified = useMemo(() => ids.map(id => ({ id, device: classifyTaxi(id) })), [ids])
   const invalid = classified.filter(c => c.device === '미분류').length
@@ -1333,9 +1342,26 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
   }
   function applyManual() { reset(manual.split(/[\n,\s]+/).map(normalizeTrcnId).filter(Boolean)); setFileName('') }
 
+  // 소모품만 (단말기 출고 뒤 소모품 저장이 실패했을 때 다시 저장)
+  async function saveGive(): Promise<string> {
+    const r = await fetch('/api/taxi/materials', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'give', driver_name: driver, items: gives, memo: `양품출고 ${date}` }),
+    })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) throw new Error(d.error ?? '소모품 저장 실패')
+    setGive({})
+    return `소모품 ${d.count}개 전달`
+  }
+
   async function save() {
-    if (!ids.length) { setMsg('단말기ID가 없습니다.'); return }
     if (!driver.trim()) { setMsg('담당기사를 입력하세요.'); return }
+    if (!ids.length) {
+      if (!gives.length) { setMsg('단말기ID가 없습니다.'); return }
+      setBusy(true); setMsg('')
+      try { setMsg(`${await saveGive()} (${label(driver)})`); onSaved() } catch (e) { setMsg((e as Error).message) }
+      setBusy(false); return
+    }
     setBusy(true); setMsg('')
     try {
       if (dups === null) {
@@ -1358,6 +1384,10 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
       if (d.unclassified) mm += ` · 미분류 ${d.unclassified}건`
       if (d.dups) mm += ` · 중복 ${d.dups}건`
       if (d.removedFromBox) mm += ` · 박스에서 ${d.removedFromBox}개 제거`
+      if (gives.length) {
+        try { mm += ` · ${await saveGive()}` }
+        catch (e) { mm += ` · 소모품은 저장 못 함(${(e as Error).message}) — 수량 그대로 두었으니 다시 「소모품만 저장」` }
+      }
       setMsg(mm)
       setIds([]); setFileName(''); setManual(''); setNotes(''); setDups(null); setForce(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -1405,6 +1435,30 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
 
       <Input value={notes} onChange={e => setNotes(e.target.value)} className="h-8 text-[12px] bg-white" placeholder="비고 (선택)" />
 
+      {canGive && (
+        <details className="rounded border border-[#E3E1DE] bg-white px-2 py-1.5 text-[12px]">
+          <summary className="cursor-pointer font-semibold text-[#2F3941]">
+            소모품도 같이 주기{gives.length > 0 && <span className="text-[#0C7A57]"> · {gives.reduce((s, g) => s + g.qty, 0)}개</span>}
+          </summary>
+          <p className="mt-1 text-[11px] text-[#8A949C]">기사 앱 전달 화면의 품목 그대로입니다. 준 수량은 기사 보유 소모품에 더해지고, 기사가 대리점에 전달하면 빠집니다. 창고 재고는 바뀌지 않습니다.</p>
+          {[...new Set(giveList.map(i => i.group))].map(g => (
+            <div key={g} className="mt-1.5">
+              <div className="text-[11px] font-semibold text-[#5A666F]">{g}</div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-1">
+                {giveList.filter(i => i.group === g).map(i => (
+                  <label key={i.name} className="flex items-center justify-between gap-1">
+                    <span className="truncate">{i.name}</span>
+                    <input inputMode="numeric" aria-label={`${i.name} 수량`} value={give[i.name] ?? ''} placeholder="0"
+                      onChange={e => setGive(v => ({ ...v, [i.name]: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
+                      className="h-7 w-12 shrink-0 rounded border border-[#E3E1DE] px-1 text-right tabular-nums" />
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
+
       {dups !== null && dups.length > 0 && (
         <div className="flex items-center gap-2 text-[11px]">
           <Checkbox checked={force} onCheckedChange={v => setForce(!!v)} id="force-out" />
@@ -1412,7 +1466,7 @@ function OutboundPanel({ onSaved }: { onSaved: () => void }) {
         </div>
       )}
       <div className="flex items-center gap-2">
-        <Button type="button" className="h-8 text-[12px]" disabled={busy || !ids.length || !driver} onClick={save}>{busy ? '저장 중…' : '출고 저장'}</Button>
+        <Button type="button" className="h-8 text-[12px]" disabled={busy || (!ids.length && !gives.length) || !driver} onClick={save}>{busy ? '저장 중…' : !ids.length && gives.length ? '소모품만 저장' : '출고 저장'}</Button>
         {msg && <span className="text-[11px] text-[#2F3941]">{msg}</span>}
       </div>
     </div>

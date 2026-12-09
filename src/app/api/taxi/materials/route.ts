@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from '@/lib/supabaseAdmin'
 import { requireTaxiUser } from '@/lib/taxiAuth'
 import { supabase } from '@/lib/supabase'
 import { adjustStock } from '@/lib/stock'
+import { giveItems, CONFIRM_DEFAULT_ITEMS } from '@/lib/taxiGiveItems'
 
 // 소모품 기사 보유 = taxi_driver_materials 원장 합계 (+배정 / -반납·전달)
 
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
   const a = await requireTaxiUser(true); if (a.res) return a.res
   const u = a.user
   const b = await request.json()
+  if (b.action === 'give') return give(b, u.id)
   const qty = Math.trunc(Number(b.qty))
   const action = b.action === 'return' ? 'return' : b.action === 'assign' ? 'assign' : null
   const warehouseId = Number(b.warehouse_id)
@@ -76,4 +78,30 @@ export async function POST(request: Request) {
     snapshot_qty_before: st.before, snapshot_qty_after: st.after,
   })
   return NextResponse.json({ ok: true, before: st.before, after: st.after })
+}
+
+// ── 양품출고 때 같이 준 소모품 ─ body: { action:'give', driver_name, items:[{item_name, qty}], memo? }
+//   기사 앱 품목 이름 그대로 원장 +qty (기사 앱 전달 때 그 이름으로 빠짐). 창고 재고는 그대로 — 이름이 창고 자재와 1:1로 안 맞음
+async function give(b: { driver_name?: unknown; items?: unknown; memo?: unknown }, userId: string) {
+  const bad = (error: string, status = 400) => NextResponse.json({ error }, { status })
+  const db = getSupabaseAdmin()
+  const name = String(b.driver_name ?? '').trim()
+  const { data: ds, error: de } = await db.from('taxi_drivers').select('id').eq('name', name).limit(2)
+  if (de) return bad(de.message, 500)
+  if (ds?.length !== 1) return bad(`기사 관리에 등록된 기사가 아닙니다: ${name || '(없음)'}`)
+  const { data: st } = await db.from('app_settings').select('value').eq('key', 'taxi_confirm_items').maybeSingle()
+  const saved = st?.value?.items
+  const allowed = new Set(giveItems(Array.isArray(saved) && saved.length ? saved : CONFIRM_DEFAULT_ITEMS).map(i => i.name))
+  const rows = []
+  for (const m of Array.isArray(b.items) ? b.items.slice(0, 100) : []) {
+    const item = String(m?.item_name ?? ''), qty = Number(m?.qty)
+    if (!allowed.has(item)) return bad(`기사 앱에 없는 품목: ${item}`)
+    if (!Number.isInteger(qty) || qty < 1 || qty > 9999) return bad(`${item} 수량은 1~9999`)
+    rows.push({ driver_id: ds[0].id, warehouse_id: null, item_name: item, qty, created_by: userId,
+      memo: String(b.memo ?? '').trim().slice(0, 100) || '양품출고' })
+  }
+  if (!rows.length) return bad('줄 소모품이 없습니다')
+  const { error } = await db.from('taxi_driver_materials').insert(rows)
+  if (error) return bad(error.message, 500)
+  return NextResponse.json({ ok: true, count: rows.reduce((s, r) => s + r.qty, 0) })
 }
