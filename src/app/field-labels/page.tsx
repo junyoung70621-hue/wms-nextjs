@@ -3,6 +3,7 @@ import QRCode from 'qrcode'
 import { getSession } from '@/lib/session'
 import { supabase } from '@/lib/supabase'
 import { manageableCenters, fieldLabel, type FieldQr } from '@/lib/field'
+import { fieldQrAdmin } from '@/constants/centers'
 import PrintButton from '../rack-labels/PrintButton'
 
 // 현장 QR 인쇄. 운영 도메인 고정 — 인쇄 후 URL 유지, 무효화는 재발급으로
@@ -12,8 +13,9 @@ type SP = Promise<{ [key: string]: string | string[] | undefined }>
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
 export default async function FieldLabelsPage({ searchParams }: { searchParams: SP }) {
-  const centers = manageableCenters((await getSession()).user)
-  if (!centers.length) redirect('/dashboard')
+  const u = (await getSession()).user
+  const centers = manageableCenters(u)
+  if (!centers.length || !fieldQrAdmin(u!.role)) redirect('/dashboard') // 센터원은 인쇄 불가
   const sp = await searchParams
   const want = one(sp.center)
   const center = want && centers.includes(want) ? want : centers[0]
