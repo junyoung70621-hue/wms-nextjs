@@ -8,6 +8,11 @@ export function canWriteTaxi(u: Pick<SessionUser, 'role' | 'center' | 'assigned_
   return u.role === 'admin' || (center === '자재센터' && u.role !== 'guest')
 }
 
+/** 기사 앱 기록(납품·불량확인서) 삭제 = 관리자 또는 자재센터 자재파트만. 화면(TaxiTerminalContent perms.canDelete)도 같은 규칙 */
+export function canDeleteHandover(u: Pick<SessionUser, 'role' | 'center' | 'assigned_center'>): boolean {
+  return u.role === 'admin' || (u.role === 'materials' && (u.assigned_center ?? u.center) === '자재센터')
+}
+
 /** 로그인(+쓰기 권한) 확인. 실패 시 { res } 를 그대로 반환하면 된다. */
 export async function requireTaxiUser(write: boolean): Promise<{ user: SessionUser; res?: undefined } | { user?: undefined; res: NextResponse }> {
   const s = await getSession()

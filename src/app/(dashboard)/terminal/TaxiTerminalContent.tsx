@@ -68,7 +68,7 @@ function parseExcelFile(file: File): Promise<{ ids: string[]; detected: boolean 
   })
 }
 
-interface Perms { userId: string; center: string; isAdmin: boolean; canWrite: boolean; isGuest: boolean }
+interface Perms { userId: string; center: string; isAdmin: boolean; canWrite: boolean; isGuest: boolean; canDelete: boolean }
 
 // ── 공통: 기종 카운트 칩 ────────────────────────────────────────────────────────
 function DeviceChips({ items }: { items: { device_type: string }[] }) {
@@ -231,7 +231,9 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
   const perms: Perms = useMemo(() => {
     const isAdmin = user.role === 'admin'
     const canWrite = isAdmin || (center === '자재센터' && user.role !== 'guest')
-    return { userId: user.id, center, isAdmin, canWrite, isGuest: user.role === 'guest' }
+    // 기사 앱 기록 삭제 = 관리자·자재센터 자재파트 (api: lib/taxiAuth canDeleteHandover)
+    const canDelete = isAdmin || (user.role === 'materials' && center === '자재센터')
+    return { userId: user.id, center, isAdmin, canWrite, isGuest: user.role === 'guest', canDelete }
   }, [user, center])
 
   return (
@@ -255,7 +257,7 @@ export default function TaxiTerminalContent({ user }: { user: SessionUser }) {
         <TabsContent value="history" className="mt-4"><HistoryTab perms={perms} /></TabsContent>
         <TabsContent value="delivery" className="mt-4"><DeliveryTab perms={perms} /></TabsContent>
         {!perms.isGuest && <TabsContent value="performance" className="mt-4"><PerformanceTab /></TabsContent>}
-        {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab canWrite={perms.canWrite} /></TabsContent>}
+        {!perms.isGuest && <TabsContent value="confirms" className="mt-4"><ConfirmTab canWrite={perms.canWrite} canDelete={perms.canDelete} /></TabsContent>}
         {!perms.isGuest && <TabsContent value="dayclose" className="mt-4"><DayCloseTable /></TabsContent>}
         {perms.canWrite && <TabsContent value="admin" className="mt-4"><TaxiAdminTab /></TabsContent>}
       </Tabs>

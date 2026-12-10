@@ -1,7 +1,7 @@
 'use client'
 // 택시단말현황 > 실적자료 (전월 20일 ~ 당월 19일 청구 기간) · 납품확인서 (기사 앱 전달·회수 기록 검색·다운로드)
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Download, ListChecks } from 'lucide-react'
+import { Loader2, Download, ListChecks, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ConfirmItemsDialog } from './TaxiConfirmItems'
@@ -141,13 +141,14 @@ function useHandovers(from: string, to: string, tick = 0) {   // tick 이 바뀌
   return { rows, loading: loading && got.k !== k, err: got.k === k ? '' : err }
 }
 
-export function ConfirmTab({ canWrite = false }: { canWrite?: boolean }) {
+export function ConfirmTab({ canWrite = false, canDelete = false }: { canWrite?: boolean; canDelete?: boolean }) {
   const [editItems, setEditItems] = useState(false)
   const [from, setFrom] = useState(() => periodOf(currentMonth()).from)
   const [to, setTo] = useState(kstToday)
   const [kind, setKind] = useState<'' | 'delivery' | 'pickup'>('delivery')
   const [q, setQ] = useState('')
-  const { rows, loading, err } = useHandovers(from, to)
+  const [tick, setTick] = useState(0)
+  const { rows, loading, err } = useHandovers(from, to, tick)
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState<string | null>(null)   // 'zip' 또는 내려받는 확인서 id (선택은 기간 바꿀 때 비움)
 
@@ -174,6 +175,19 @@ export function ConfirmTab({ canWrite = false }: { canWrite?: boolean }) {
     finally { setBusy(null) }
   }
   const nSel = shown.filter(h => sel.has(h.id)).length
+  // 삭제 (관리자·자재파트): 기록은 무효로 남고, 단말기는 기사 보유로·소모품 원장은 되돌림
+  async function remove(h: Handover) {
+    const what = `${h.handover_date} ${h.kind === 'delivery' ? '납품' : '불량'} · ${h.dealer_name} · ${h.driver_name}\n${contents(h)}`
+    const reason = prompt(`이 기록을 삭제할까요?\n\n${what}\n\n단말기는 기사 보유로 돌아가고 소모품 원장도 되돌립니다.\n삭제 사유를 적어 주세요.`)?.trim()
+    if (!reason) return
+    setBusy(h.id)
+    try {
+      const r = await fetch(`/api/taxi/handovers/${h.id}`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) })
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? '삭제 실패')
+      setSel(s => { const n = new Set(s); n.delete(h.id); return n }); setTick(t => t + 1)
+    } catch (e) { alert(e instanceof Error ? e.message : '삭제 실패') }
+    finally { setBusy(null) }
+  }
 
   return (
     <div className="space-y-3">
@@ -241,6 +255,12 @@ export function ConfirmTab({ canWrite = false }: { canWrite?: boolean }) {
                     className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-[#D60051] ring-1 ring-[#F3C1D3] hover:bg-[#FDF2F6] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#D60051]">
                     {busy === h.id ? <Loader2 className="size-3 animate-spin motion-reduce:animate-none" /> : <Download className="size-3" />}엑셀
                   </button>
+                  {canDelete && (
+                    <button type="button" onClick={() => remove(h)} disabled={busy !== null} aria-label={`${h.dealer_name} 기록 삭제`}
+                      className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold text-[#B42318] ring-1 ring-[#F5C2C0] hover:bg-[#FDECEC] disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-[#B42318]">
+                      <Trash2 className="size-3" />삭제
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}</tbody>
